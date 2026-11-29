@@ -478,6 +478,28 @@ public class RestTransport_v0_3_Test {
         assertEquals("jwt", authenticationInfo.schemes().get(0));
     }
 
+    @Test
+    public void testGetTaskPushNotificationConfigurationWithSingleCharId() throws Exception {
+        this.server.when(
+                request()
+                        .withMethod("GET")
+                        .withPath("/v1/tasks/de38c76d-d54c-436c-8b9f-4c2703648d64/pushNotificationConfigs/5")
+        )
+                .respond(
+                        response()
+                                .withStatusCode(200)
+                                .withBody(GET_TASK_PUSH_NOTIFICATION_CONFIG_TEST_RESPONSE)
+                );
+
+        RestTransport_v0_3 client = new RestTransport_v0_3(CARD);
+        TaskPushNotificationConfig_v0_3 taskPushNotificationConfig = client.getTaskPushNotificationConfiguration(
+                new GetTaskPushNotificationConfigParams_v0_3("de38c76d-d54c-436c-8b9f-4c2703648d64", "5",
+                        new HashMap<>()), null);
+        PushNotificationConfig_v0_3 pushNotificationConfig = taskPushNotificationConfig.pushNotificationConfig();
+        assertNotNull(pushNotificationConfig);
+        assertEquals("https://example.com/callback", pushNotificationConfig.url());
+    }
+
     /**
      * Test of listTaskPushNotificationConfigurations method, of class JSONRestTransport.
      */
@@ -532,6 +554,22 @@ public class RestTransport_v0_3_Test {
         ClientCallContext_v0_3 context = null;
         RestTransport_v0_3 instance = new RestTransport_v0_3(CARD);
         instance.deleteTaskPushNotificationConfigurations(new DeleteTaskPushNotificationConfigParams_v0_3("de38c76d-d54c-436c-8b9f-4c2703648d64", "10"), context);
+    }
+
+    @Test
+    public void testDeleteTaskPushNotificationConfigurationsWithSingleCharId() throws Exception {
+        this.server.when(
+                request()
+                        .withMethod("DELETE")
+                        .withPath("/v1/tasks/de38c76d-d54c-436c-8b9f-4c2703648d64/pushNotificationConfigs/5")
+        )
+                .respond(
+                        response()
+                                .withStatusCode(200)
+                );
+        RestTransport_v0_3 instance = new RestTransport_v0_3(CARD);
+        instance.deleteTaskPushNotificationConfigurations(
+                new DeleteTaskPushNotificationConfigParams_v0_3("de38c76d-d54c-436c-8b9f-4c2703648d64", "5"), null);
     }
 
     /**

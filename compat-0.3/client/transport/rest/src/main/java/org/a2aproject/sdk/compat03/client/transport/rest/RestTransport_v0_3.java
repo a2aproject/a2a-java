@@ -222,7 +222,7 @@ public class RestTransport_v0_3 implements ClientTransport_v0_3 {
         // When configId is not specified, use taskId as the default configId
         String configId = request.pushNotificationConfigId() != null ? request.pushNotificationConfigId() : request.id();
         GetTaskPushNotificationConfigRequest.Builder builder = GetTaskPushNotificationConfigRequest.newBuilder();
-        builder.setName(String.format("/tasks/%1s/pushNotificationConfigs/%2s", request.id(), configId));
+        builder.setName(String.format("/tasks/%s/pushNotificationConfigs/%s", request.id(), configId));
         PayloadAndHeaders_v0_3 payloadAndHeaders = applyInterceptors(GetTaskPushNotificationConfigRequest_v0_3.METHOD, builder,
                 agentCard, context);
         try {
@@ -253,7 +253,7 @@ public class RestTransport_v0_3 implements ClientTransport_v0_3 {
     public List<TaskPushNotificationConfig_v0_3> listTaskPushNotificationConfigurations(ListTaskPushNotificationConfigParams_v0_3 request, @Nullable ClientCallContext_v0_3 context) throws A2AClientException_v0_3 {
         checkNotNullParam("request", request);
         ListTaskPushNotificationConfigRequest.Builder builder = ListTaskPushNotificationConfigRequest.newBuilder();
-        builder.setParent(String.format("tasks/%1s", request.id()));
+        builder.setParent(String.format("tasks/%s", request.id()));
         PayloadAndHeaders_v0_3 payloadAndHeaders = applyInterceptors(ListTaskPushNotificationConfigRequest_v0_3.METHOD, builder,
                 agentCard, context);
         try {
@@ -290,7 +290,7 @@ public class RestTransport_v0_3 implements ClientTransport_v0_3 {
     public void deleteTaskPushNotificationConfigurations(DeleteTaskPushNotificationConfigParams_v0_3 request, @Nullable ClientCallContext_v0_3 context) throws A2AClientException_v0_3 {
         checkNotNullParam("request", request);
         org.a2aproject.sdk.compat03.grpc.DeleteTaskPushNotificationConfigRequest.Builder builder = org.a2aproject.sdk.compat03.grpc.DeleteTaskPushNotificationConfigRequest.newBuilder()
-                .setName(String.format("tasks/%1s/pushNotificationConfigs/%2s", request.id(), request.pushNotificationConfigId()));
+                .setName(String.format("tasks/%s/pushNotificationConfigs/%s", request.id(), request.pushNotificationConfigId()));
         PayloadAndHeaders_v0_3 payloadAndHeaders = applyInterceptors(DeleteTaskPushNotificationConfigRequest_v0_3.METHOD, builder,
                 agentCard, context);
         try {
