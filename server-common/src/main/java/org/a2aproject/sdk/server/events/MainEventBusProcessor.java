@@ -5,6 +5,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 import jakarta.annotation.Nullable;
 import jakarta.annotation.PostConstruct;
@@ -103,6 +104,14 @@ public class MainEventBusProcessor implements Runnable {
      * task, so the streaming response can begin with the same Task object.
      */
     private final ConcurrentHashMap<String, Task> initialTasks = new ConcurrentHashMap<>();
+
+    /**
+     * Held by {@link #processEvent} from persisting an event until it has been distributed to the
+     * ChildQueues, and by {@link #withEventProcessingPaused} callers. A caller that reads a task from
+     * the TaskStore and then taps its queue under this lock therefore sees every event either in the
+     * stored task or on its new ChildQueue, never in neither.
+     */
+    private final Object persistAndDistributeLock = new Object();
 
     private MainEventBus eventBus;
 
@@ -237,6 +246,24 @@ public class MainEventBusProcessor implements Runnable {
         LOGGER.info("MainEventBusProcessor stopped");
     }
 
+    /**
+     * Runs {@code action} while no event is between being persisted and being distributed.
+     * <p>
+     * Used by subscribe: reading the task from the TaskStore and tapping its queue inside one
+     * call means every event is either already in the task read or still to be distributed to the
+     * new ChildQueue. The action must not wait for this processor.
+     * </p>
+     *
+     * @param action the action to run
+     * @param <T> the action's result type
+     * @return the action's result
+     */
+    public <T> T withEventProcessingPaused(Supplier<T> action) {
+        synchronized (persistAndDistributeLock) {
+            return action.get();
+        }
+    }
+
     @Override
     public void run() {
         LOGGER.info("MainEventBusProcessor processing loop started");
@@ -274,68 +301,71 @@ public class MainEventBusProcessor implements Runnable {
         UpdateResult updateResult = null;
         boolean persisted = false;
         boolean isReplicated = context.eventQueueItem().isReplicated();
+        int childCount;
         try {
-            // Step 1: Update TaskStore FIRST (persistence before clients see it)
-            // If this throws, we distribute an error to ensure "persist before client visibility"
+            synchronized (persistAndDistributeLock) {
+                // Step 1: Update TaskStore FIRST (persistence before clients see it)
+                // If this throws, we distribute an error to ensure "persist before client visibility"
 
-            try {
-                Message initialMessage = initialMessages.get(taskId);
-                Task initialTask = initialTasks.get(taskId);
-                updateResult = updateTaskStore(taskId, event, isReplicated, initialMessage, initialTask);
-                if (event instanceof Task || event instanceof TaskStatusUpdateEvent
-                        || event instanceof TaskArtifactUpdateEvent || event instanceof A2AError) {
-                    initialMessages.remove(taskId);
-                    initialTasks.remove(taskId);
-                }
-                boolean isFinal = updateResult.isFinal();
-
-                eventToDistribute = event instanceof Task && updateResult.taskSnapshot() != null
-                        ? updateResult.taskSnapshot() : event;
-
-                // Trigger replication AFTER successful persistence
-                // SKIP replication if task is final - ReplicatedQueueManager handles this via TaskFinalizedEvent
-                // to ensure final Task is sent before poison pill (QueueClosedEvent)
-                if (!isFinal) {
-                    EventEnqueueHook hook = mainQueue.getEnqueueHook();
-                    if (hook != null) {
-                        LOGGER.debug("Triggering replication hook for task {} after successful persistence", taskId);
-                        hook.onEnqueue(eventToDistribute == event ? context.eventQueueItem()
-                                : new LocalEventQueueItem(eventToDistribute));
+                try {
+                    Message initialMessage = initialMessages.get(taskId);
+                    Task initialTask = initialTasks.get(taskId);
+                    updateResult = updateTaskStore(taskId, event, isReplicated, initialMessage, initialTask);
+                    if (event instanceof Task || event instanceof TaskStatusUpdateEvent
+                            || event instanceof TaskArtifactUpdateEvent || event instanceof A2AError) {
+                        initialMessages.remove(taskId);
+                        initialTasks.remove(taskId);
                     }
-                } else {
-                    LOGGER.debug("Task {} is final - skipping replication hook (handled by ReplicatedQueueManager)", taskId);
+                    boolean isFinal = updateResult.isFinal();
+
+                    eventToDistribute = event instanceof Task && updateResult.taskSnapshot() != null
+                            ? updateResult.taskSnapshot() : event;
+
+                    // Trigger replication AFTER successful persistence
+                    // SKIP replication if task is final - ReplicatedQueueManager handles this via TaskFinalizedEvent
+                    // to ensure final Task is sent before poison pill (QueueClosedEvent)
+                    if (!isFinal) {
+                        EventEnqueueHook hook = mainQueue.getEnqueueHook();
+                        if (hook != null) {
+                            LOGGER.debug("Triggering replication hook for task {} after successful persistence", taskId);
+                            hook.onEnqueue(eventToDistribute == event ? context.eventQueueItem()
+                                    : new LocalEventQueueItem(eventToDistribute));
+                        }
+                    } else {
+                        LOGGER.debug("Task {} is final - skipping replication hook (handled by ReplicatedQueueManager)", taskId);
+                    }
+                    persisted = true;
+                } catch (InternalError e) {
+                    // Persistence failed - create error event to distribute instead
+                    LOGGER.error("Failed to persist event for task {}, distributing error to clients", taskId, e);
+                    String errorMessage = "Failed to persist event: " + e.getMessage();
+                    eventToDistribute = e;
+                } catch (Exception e) {
+                    LOGGER.error("Failed to persist event for task {}, distributing error to clients", taskId, e);
+                    String errorMessage = "Failed to persist event: " + e.getMessage();
+                    eventToDistribute = new InternalError(errorMessage);
                 }
-                persisted = true;
-            } catch (InternalError e) {
-                // Persistence failed - create error event to distribute instead
-                LOGGER.error("Failed to persist event for task {}, distributing error to clients", taskId, e);
-                String errorMessage = "Failed to persist event: " + e.getMessage();
-                eventToDistribute = e;
-            } catch (Exception e) {
-                LOGGER.error("Failed to persist event for task {}, distributing error to clients", taskId, e);
-                String errorMessage = "Failed to persist event: " + e.getMessage();
-                eventToDistribute = new InternalError(errorMessage);
-            }
 
-            // Step 2: Send push notification AFTER successful persistence (only from active node)
-            // Skip push notifications for replicated events to avoid duplicate notifications in multi-instance deployments
-            // Push notifications are sent for all StreamingEventKind events (Task, Message, TaskStatusUpdateEvent, TaskArtifactUpdateEvent)
-            // per A2A spec section 4.3.3
-            if (!isReplicated && persisted && eventToDistribute instanceof StreamingEventKind streamingEvent
-                    && (!(eventToDistribute instanceof Message message) || message.taskId() != null)) {
-                // Send the streaming event directly - it will be wrapped in StreamResponse format by PushNotificationSender
-                sendPushNotification(taskId, streamingEvent, updateResult != null ? updateResult.taskSnapshot() : null);
-            }
+                // Step 2: Send push notification AFTER successful persistence (only from active node)
+                // Skip push notifications for replicated events to avoid duplicate notifications in multi-instance deployments
+                // Push notifications are sent for all StreamingEventKind events (Task, Message, TaskStatusUpdateEvent, TaskArtifactUpdateEvent)
+                // per A2A spec section 4.3.3
+                if (!isReplicated && persisted && eventToDistribute instanceof StreamingEventKind streamingEvent
+                        && (!(eventToDistribute instanceof Message message) || message.taskId() != null)) {
+                    // Send the streaming event directly - it will be wrapped in StreamResponse format by PushNotificationSender
+                    sendPushNotification(taskId, streamingEvent, updateResult != null ? updateResult.taskSnapshot() : null);
+                }
 
-            // Step 3: Then distribute to ChildQueues (clients see either event or error AFTER persistence attempt)
-            int childCount = mainQueue.getChildCount();
-            LOGGER.debug("MainEventBusProcessor: Distributing {} to {} children for task {}",
-                        eventToDistribute.getClass().getSimpleName(), childCount, taskId);
-            // Create new EventQueueItem with the event to distribute (original or error)
-            EventQueueItem itemToDistribute = new LocalEventQueueItem(eventToDistribute);
-            mainQueue.distributeToChildren(itemToDistribute);
-            LOGGER.debug("MainEventBusProcessor: Distributed {} to {} children for task {}",
-                        eventToDistribute.getClass().getSimpleName(), childCount, taskId);
+                // Step 3: Then distribute to ChildQueues (clients see either event or error AFTER persistence attempt)
+                childCount = mainQueue.getChildCount();
+                LOGGER.debug("MainEventBusProcessor: Distributing {} to {} children for task {}",
+                            eventToDistribute.getClass().getSimpleName(), childCount, taskId);
+                // Create new EventQueueItem with the event to distribute (original or error)
+                EventQueueItem itemToDistribute = new LocalEventQueueItem(eventToDistribute);
+                mainQueue.distributeToChildren(itemToDistribute);
+                LOGGER.debug("MainEventBusProcessor: Distributed {} to {} children for task {}",
+                            eventToDistribute.getClass().getSimpleName(), childCount, taskId);
+            }
 
             // Step 3b: Notify stream lifecycle hook after distribution (only if there were active subscribers)
             TaskStreamLifecycleHook streamHook = mainQueue.getTaskStreamLifecycleHook();

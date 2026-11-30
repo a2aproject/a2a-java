@@ -1353,7 +1353,37 @@ public class DefaultRequestHandler implements RequestHandler {
         validateRequiredId(context, "id", params.id());
         LOGGER.debug("onSubscribeToTask - taskId: {}", params.id());
         enforceRead(context, params.id(), TaskOperation.SUBSCRIBE_TO_TASK);
-        Task task = taskStore.get(params.id());
+        // Read the task and tap its queue with event processing paused: every event is then either
+        // in the snapshot read here or still to be distributed to the tapped queue.
+        SubscribeStart start = mainEventBusProcessor.withEventProcessingPaused(() -> readAndTap(params.id()));
+        Task task = start.task();
+        EventQueue queue = start.queue();
+
+        TaskManager taskManager = new TaskManager(task.id(), task.contextId(), taskStore, null);
+        ResultAggregator resultAggregator = new ResultAggregator(taskManager, null, executor, eventConsumerExecutor,
+                        SECONDS.toNanos(reconciliationTimeoutSeconds));
+
+        // Per A2A Protocol Spec 3.1.6 (Subscribe to Task):
+        // "The operation MUST return a Task object as the first event in the stream,
+        // representing the current state of the task at the time of subscription."
+        // Instead of enqueuing and hoping EventConsumer polls it in time, we prepend it
+        // directly to the Publisher stream, ensuring synchronous delivery to subscriber
+        EventConsumer consumer = new EventConsumer(queue, eventConsumerExecutor);
+        Flow.Publisher<EventQueueItem> results = resultAggregator.consumeAndEmit(consumer);
+        LOGGER.debug("onSubscribeToTask - prepending initial task snapshot to stream, taskId: {}", params.id());
+        return insertingProcessor(
+            convertingProcessor(results, item -> (StreamingEventKind) item.getEvent()),
+            task
+        );
+    }
+
+    private record SubscribeStart(Task task, EventQueue queue) {}
+
+    /**
+     * The task read and the queue tap of {@link #onSubscribeToTask}, run with event processing paused.
+     */
+    private SubscribeStart readAndTap(String taskId) throws A2AError {
+        Task task = taskStore.get(taskId);
         if (task == null) {
             throw new TaskNotFoundError();
         }
@@ -1369,9 +1399,6 @@ public class DefaultRequestHandler implements RequestHandler {
                     null);
         }
 
-        TaskManager taskManager = new TaskManager(task.id(), task.contextId(), taskStore, null);
-        ResultAggregator resultAggregator = new ResultAggregator(taskManager, null, executor, eventConsumerExecutor,
-                        SECONDS.toNanos(reconciliationTimeoutSeconds));
         EventQueue queue = queueManager.tap(task.id());
         LOGGER.debug("onSubscribeToTask - tapped queue: {}", queue != null ? System.identityHashCode(queue) : "null");
 
@@ -1381,19 +1408,7 @@ public class DefaultRequestHandler implements RequestHandler {
             LOGGER.debug("Queue not found for active task {}, creating new queue for future events", task.id());
             queue = queueManager.createOrTap(task.id());
         }
-
-        // Per A2A Protocol Spec 3.1.6 (Subscribe to Task):
-        // "The operation MUST return a Task object as the first event in the stream,
-        // representing the current state of the task at the time of subscription."
-        // Instead of enqueuing and hoping EventConsumer polls it in time, we prepend it
-        // directly to the Publisher stream, ensuring synchronous delivery to subscriber
-        EventConsumer consumer = new EventConsumer(queue, eventConsumerExecutor);
-        Flow.Publisher<EventQueueItem> results = resultAggregator.consumeAndEmit(consumer);
-        LOGGER.debug("onSubscribeToTask - prepending initial task snapshot to stream, taskId: {}", params.id());
-        return insertingProcessor(
-            convertingProcessor(results, item -> (StreamingEventKind) item.getEvent()),
-            task
-        );
+        return new SubscribeStart(task, queue);
     }
 
     @Override
