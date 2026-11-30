@@ -66,6 +66,7 @@
                         <configuration>
                             <includes>
                                 <include>**/Abstract*.class</include>
+                                <include>**/PendingSseHttpClient*.class</include>
                             </includes>
                         </configuration>
                     </execution>
