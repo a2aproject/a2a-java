@@ -38,6 +38,7 @@ import org.a2aproject.sdk.client.http.HttpStreamLifecycle;
 import org.a2aproject.sdk.common.A2AHeaders;
 import org.a2aproject.sdk.client.transport.rest.sse.SSEEventListener;
 import org.a2aproject.sdk.client.transport.spi.ClientTransport;
+import org.a2aproject.sdk.client.transport.spi.HttpTransportSecurity;
 import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallContext;
 import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallInterceptor;
 import org.a2aproject.sdk.client.transport.spi.interceptors.PayloadAndHeaders;
@@ -98,7 +99,7 @@ public class RestTransport implements ClientTransport, AutoCloseable {
     RestTransport(@Nullable A2AHttpClient httpClient, AgentCard agentCard, AgentInterface agentInterface,
             @Nullable List<ClientCallInterceptor> interceptors, boolean followRedirects,
             Supplier<ClientSelection> defaultClientFactory) {
-        this.agentInterface = agentInterface;
+        this.agentInterface = HttpTransportSecurity.normalizeRestEndpoint(agentInterface);
         var selected = httpClient == null ? defaultClientFactory.get() : new ClientSelection(httpClient, false);
         this.httpClient = selected.client();
         this.streams = new HttpStreamLifecycle(selected);
