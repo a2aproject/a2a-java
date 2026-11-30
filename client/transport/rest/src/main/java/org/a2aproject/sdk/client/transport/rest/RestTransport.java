@@ -16,6 +16,8 @@ import static org.a2aproject.sdk.util.Assert.checkNotNullParam;
 import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -34,6 +36,7 @@ import org.a2aproject.sdk.client.http.A2AHttpClientConfiguration;
 import org.a2aproject.sdk.client.http.A2AHttpClientFactory;
 import org.a2aproject.sdk.client.http.A2AHttpClientFactory.ClientSelection;
 import org.a2aproject.sdk.client.http.A2AHttpResponse;
+import org.a2aproject.sdk.client.http.HttpEndpoint;
 import org.a2aproject.sdk.client.http.HttpStreamLifecycle;
 import org.a2aproject.sdk.common.A2AHeaders;
 import org.a2aproject.sdk.client.transport.rest.sse.SSEEventListener;
@@ -167,6 +170,7 @@ public class RestTransport implements ClientTransport, AutoCloseable {
     @Override
     public Task getTask(TaskQueryParams taskQueryParams, @Nullable ClientCallContext context) throws A2AClientException {
         checkNotNullParam("taskQueryParams", taskQueryParams);
+        HttpEndpoint.checkPathSegment(taskQueryParams.id());
         org.a2aproject.sdk.grpc.GetTaskRequest.Builder builder = org.a2aproject.sdk.grpc.GetTaskRequest.newBuilder();
         builder.setId(taskQueryParams.id());
         if (taskQueryParams.historyLength() != null) {
@@ -180,9 +184,9 @@ public class RestTransport implements ClientTransport, AutoCloseable {
             org.a2aproject.sdk.grpc.GetTaskRequestOrBuilder effective = InterceptorPayloads.cast(payloadAndHeaders.getPayload(), org.a2aproject.sdk.grpc.GetTaskRequestOrBuilder.class);
             StringBuilder url = new StringBuilder(Utils.buildBaseUrl(agentInterface, effective.getTenant()));
             if (effective.hasHistoryLength()) {
-                url.append(String.format("/tasks/%s?historyLength=%d", effective.getId(), effective.getHistoryLength()));
+                url.append(String.format("/tasks/%s?historyLength=%d", HttpEndpoint.pathSegment(effective.getId()), effective.getHistoryLength()));
             } else {
-                url.append(String.format("/tasks/%1s", effective.getId()));
+                url.append(String.format("/tasks/%1s", HttpEndpoint.pathSegment(effective.getId())));
             }
             A2AHttpClient.GetBuilder getBuilder = httpClient.createGet().url(url.toString());
             addStandardHeaders(getBuilder, payloadAndHeaders);
@@ -204,11 +208,12 @@ public class RestTransport implements ClientTransport, AutoCloseable {
     @Override
     public Task cancelTask(CancelTaskParams taskIdParams, @Nullable ClientCallContext context) throws A2AClientException {
         checkNotNullParam("taskIdParams", taskIdParams);
+        HttpEndpoint.checkPathSegment(taskIdParams.id());
         org.a2aproject.sdk.grpc.CancelTaskRequest.Builder builder = org.a2aproject.sdk.grpc.CancelTaskRequest.newBuilder(ProtoUtils.ToProto.cancelTaskRequest(taskIdParams));
         PayloadAndHeaders payloadAndHeaders = applyInterceptors(CANCEL_TASK_METHOD, builder, agentCard, context);
         try {
             org.a2aproject.sdk.grpc.CancelTaskRequestOrBuilder effective = InterceptorPayloads.cast(payloadAndHeaders.getPayload(), org.a2aproject.sdk.grpc.CancelTaskRequestOrBuilder.class);
-            String httpResponseBody = sendPostRequest(Utils.buildBaseUrl(agentInterface, effective.getTenant()) + String.format("/tasks/%1s:cancel", effective.getId()), payloadAndHeaders);
+            String httpResponseBody = sendPostRequest(Utils.buildBaseUrl(agentInterface, effective.getTenant()) + String.format("/tasks/%1s:cancel", HttpEndpoint.pathSegment(effective.getId())), payloadAndHeaders);
             org.a2aproject.sdk.grpc.Task.Builder responseBuilder = org.a2aproject.sdk.grpc.Task.newBuilder();
             ProtoJsonUtils.mergeIgnoringUnknownFields(httpResponseBody, responseBuilder);
             return ProtoUtils.FromProto.task(responseBuilder);
@@ -258,7 +263,7 @@ public class RestTransport implements ClientTransport, AutoCloseable {
             org.a2aproject.sdk.grpc.ListTasksRequestOrBuilder effective = InterceptorPayloads.cast(payloadAndHeaders.getPayload(), org.a2aproject.sdk.grpc.ListTasksRequestOrBuilder.class);
             StringBuilder urlBuilder = new StringBuilder(Utils.buildBaseUrl(agentInterface, effective.getTenant()));
             urlBuilder.append("/tasks");
-            String queryParams = buildListTasksQueryString(effective, request);
+            String queryParams = buildListTasksQueryString(effective);
             if (!queryParams.isEmpty()) {
                 urlBuilder.append("?").append(queryParams);
             }
@@ -287,27 +292,21 @@ public class RestTransport implements ClientTransport, AutoCloseable {
     }
 
     
-    private String buildListTasksQueryString(org.a2aproject.sdk.grpc.ListTasksRequestOrBuilder request, ListTasksParams original) {
-        java.util.List<String> queryParts = new java.util.ArrayList<>();
-        if (!request.getContextId().isEmpty() || "".equals(original.contextId())) {
+    private String buildListTasksQueryString(org.a2aproject.sdk.grpc.ListTasksRequestOrBuilder request) {
+        List<String> queryParts = new ArrayList<>();
+        if (!request.getContextId().isEmpty()) {
             queryParts.add("contextId=" + URLEncoder.encode(request.getContextId(), StandardCharsets.UTF_8));
         }
-        if (request.getStatus() != org.a2aproject.sdk.grpc.TaskState.TASK_STATE_UNSPECIFIED
-                || original.status() == org.a2aproject.sdk.spec.TaskState.TASK_STATE_UNSPECIFIED) {
+        if (request.getStatus() != org.a2aproject.sdk.grpc.TaskState.TASK_STATE_UNSPECIFIED) {
             queryParts.add("status=" + URLEncoder.encode(request.getStatus().toString(), StandardCharsets.UTF_8));
         }
-        if (request.hasPageSize()) {
-            queryParts.add("pageSize=" + request.getPageSize());
-        }
-        if (!request.getPageToken().isEmpty() || "".equals(original.pageToken())) {
-            queryParts.add("pageToken=" + URLEncoder.encode(request.getPageToken(), StandardCharsets.UTF_8));
-        }
+        addPagination(queryParts, request.hasPageSize() ? request.getPageSize() : null, request.getPageToken());
         if (request.hasHistoryLength()) {
             queryParts.add("historyLength=" + request.getHistoryLength());
         }
         if (request.hasStatusTimestampAfter()) {
             var timestamp = request.getStatusTimestampAfter();
-            var instant = java.time.Instant.ofEpochSecond(timestamp.getSeconds(), timestamp.getNanos());
+            var instant = Instant.ofEpochSecond(timestamp.getSeconds(), timestamp.getNanos());
             queryParts.add("statusTimestampAfter=" + URLEncoder.encode(instant.toString(), StandardCharsets.UTF_8));
         }
         if (request.hasIncludeArtifacts()) {
@@ -316,26 +315,32 @@ public class RestTransport implements ClientTransport, AutoCloseable {
         return String.join("&", queryParts);
     }
 
-    private String buildListPushNotificationConfigsQueryString(ListTaskPushNotificationConfigsParams request) {
-        java.util.List<String> queryParts = new java.util.ArrayList<>();
-        if (request.pageSize() > 0) {
-            queryParts.add("pageSize=" + request.pageSize());
-        }
-        if (request.pageToken() != null && !request.pageToken().isEmpty()) {
-            queryParts.add("pageToken=" + URLEncoder.encode(request.pageToken(), StandardCharsets.UTF_8));
-        }
+    private String buildListPushNotificationConfigsQueryString(org.a2aproject.sdk.grpc.ListTaskPushNotificationConfigsRequestOrBuilder request) {
+        List<String> queryParts = new ArrayList<>();
+        addPagination(queryParts, request.getPageSize() > 0 ? request.getPageSize() : null, request.getPageToken());
         return String.join("&", queryParts);
+    }
+
+    // Protobuf getters return an empty string for an unset page token, never null.
+    private static void addPagination(List<String> queryParts, @Nullable Integer pageSize, String pageToken) {
+        if (pageSize != null) {
+            queryParts.add("pageSize=" + pageSize);
+        }
+        if (!pageToken.isEmpty()) {
+            queryParts.add("pageToken=" + URLEncoder.encode(pageToken, StandardCharsets.UTF_8));
+        }
     }
 
     @Override
     public TaskPushNotificationConfig createTaskPushNotificationConfiguration(TaskPushNotificationConfig request, @Nullable ClientCallContext context) throws A2AClientException {
         checkNotNullParam("request", request);
+        HttpEndpoint.checkPathSegment(request.taskId());
         org.a2aproject.sdk.grpc.TaskPushNotificationConfig.Builder builder
                 = ProtoUtils.ToProto.taskPushNotificationConfig(request).toBuilder();
         PayloadAndHeaders payloadAndHeaders = applyInterceptors(SET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD, builder, agentCard, context);
         try {
             org.a2aproject.sdk.grpc.TaskPushNotificationConfigOrBuilder effective = InterceptorPayloads.cast(payloadAndHeaders.getPayload(), org.a2aproject.sdk.grpc.TaskPushNotificationConfigOrBuilder.class);
-            String httpResponseBody = sendPostRequest(Utils.buildBaseUrl(agentInterface, effective.getTenant()) + String.format("/tasks/%1s/pushNotificationConfigs", effective.getTaskId()), payloadAndHeaders);
+            String httpResponseBody = sendPostRequest(Utils.buildBaseUrl(agentInterface, effective.getTenant()) + String.format("/tasks/%1s/pushNotificationConfigs", HttpEndpoint.pathSegment(effective.getTaskId())), payloadAndHeaders);
             org.a2aproject.sdk.grpc.TaskPushNotificationConfig.Builder responseBuilder = org.a2aproject.sdk.grpc.TaskPushNotificationConfig.newBuilder();
             ProtoJsonUtils.mergeIgnoringUnknownFields(httpResponseBody, responseBuilder);
             return ProtoUtils.FromProto.taskPushNotificationConfig(responseBuilder);
@@ -349,10 +354,12 @@ public class RestTransport implements ClientTransport, AutoCloseable {
     @Override
     public TaskPushNotificationConfig getTaskPushNotificationConfiguration(GetTaskPushNotificationConfigParams request, @Nullable ClientCallContext context) throws A2AClientException {
         checkNotNullParam("request", request);
+        HttpEndpoint.checkPathSegment(request.taskId());
         org.a2aproject.sdk.grpc.GetTaskPushNotificationConfigRequest.Builder builder
                 = org.a2aproject.sdk.grpc.GetTaskPushNotificationConfigRequest.newBuilder();
         builder.setTaskId(request.taskId());
-        if (request.id() != null) {
+        if (request.id() != null && !request.id().isEmpty()) {
+            HttpEndpoint.checkPathSegment(request.id());
             builder.setId(request.id());
         }
         if (request.tenant() != null) {
@@ -365,9 +372,9 @@ public class RestTransport implements ClientTransport, AutoCloseable {
             StringBuilder url = new StringBuilder(Utils.buildBaseUrl(agentInterface, effective.getTenant()));
             String configId = effective.getId();
             if (!configId.isEmpty()) {
-                url.append(String.format("/tasks/%1s/pushNotificationConfigs/%2s", effective.getTaskId(), configId));
+                url.append(String.format("/tasks/%1s/pushNotificationConfigs/%2s", HttpEndpoint.pathSegment(effective.getTaskId()), HttpEndpoint.pathSegment(configId)));
             } else {
-                url.append(String.format("/tasks/%1s/pushNotificationConfigs/", effective.getTaskId()));
+                url.append(String.format("/tasks/%1s/pushNotificationConfigs/", HttpEndpoint.pathSegment(effective.getTaskId())));
             }
             A2AHttpClient.GetBuilder getBuilder = httpClient.createGet().url(url.toString());
             addStandardHeaders(getBuilder, payloadAndHeaders);
@@ -389,6 +396,7 @@ public class RestTransport implements ClientTransport, AutoCloseable {
     @Override
     public ListTaskPushNotificationConfigsResult listTaskPushNotificationConfigurations(ListTaskPushNotificationConfigsParams request, @Nullable ClientCallContext context) throws A2AClientException {
         checkNotNullParam("request", request);
+        HttpEndpoint.checkPathSegment(request.id());
         org.a2aproject.sdk.grpc.ListTaskPushNotificationConfigsRequest.Builder builder
                 = org.a2aproject.sdk.grpc.ListTaskPushNotificationConfigsRequest.newBuilder();
         builder.setTaskId(request.id());
@@ -406,8 +414,8 @@ public class RestTransport implements ClientTransport, AutoCloseable {
         try {
             org.a2aproject.sdk.grpc.ListTaskPushNotificationConfigsRequestOrBuilder effective = InterceptorPayloads.cast(payloadAndHeaders.getPayload(), org.a2aproject.sdk.grpc.ListTaskPushNotificationConfigsRequestOrBuilder.class);
             StringBuilder urlBuilder = new StringBuilder(Utils.buildBaseUrl(agentInterface, effective.getTenant()));
-            urlBuilder.append(String.format("/tasks/%1s/pushNotificationConfigs", effective.getTaskId()));
-            String queryString = buildListPushNotificationConfigsQueryString(ProtoUtils.FromProto.listTaskPushNotificationConfigsParams(effective));
+            urlBuilder.append(String.format("/tasks/%1s/pushNotificationConfigs", HttpEndpoint.pathSegment(effective.getTaskId())));
+            String queryString = buildListPushNotificationConfigsQueryString(effective);
             if (!queryString.isEmpty()) {
                 urlBuilder.append("?").append(queryString);
             }
@@ -431,6 +439,8 @@ public class RestTransport implements ClientTransport, AutoCloseable {
     @Override
     public void deleteTaskPushNotificationConfigurations(DeleteTaskPushNotificationConfigParams request, @Nullable ClientCallContext context) throws A2AClientException {
         checkNotNullParam("request", request);
+        HttpEndpoint.checkPathSegment(request.taskId());
+        HttpEndpoint.checkPathSegment(request.id());
         org.a2aproject.sdk.grpc.DeleteTaskPushNotificationConfigRequest.Builder builder = org.a2aproject.sdk.grpc.DeleteTaskPushNotificationConfigRequest.newBuilder().setTaskId(request.taskId()).setId(request.id());
         if (request.tenant() != null) {
             builder.setTenant(request.tenant());
@@ -439,7 +449,7 @@ public class RestTransport implements ClientTransport, AutoCloseable {
                 agentCard, context);
         try {
             org.a2aproject.sdk.grpc.DeleteTaskPushNotificationConfigRequestOrBuilder effective = InterceptorPayloads.cast(payloadAndHeaders.getPayload(), org.a2aproject.sdk.grpc.DeleteTaskPushNotificationConfigRequestOrBuilder.class);
-            String url = Utils.buildBaseUrl(agentInterface, effective.getTenant()) + String.format("/tasks/%1s/pushNotificationConfigs/%2s", effective.getTaskId(), effective.getId());
+            String url = Utils.buildBaseUrl(agentInterface, effective.getTenant()) + String.format("/tasks/%1s/pushNotificationConfigs/%2s", HttpEndpoint.pathSegment(effective.getTaskId()), HttpEndpoint.pathSegment(effective.getId()));
             A2AHttpClient.DeleteBuilder deleteBuilder = httpClient.createDelete().url(url);
             addStandardHeaders(deleteBuilder, payloadAndHeaders);
             A2AHttpResponse response = deleteBuilder.delete();
@@ -457,6 +467,7 @@ public class RestTransport implements ClientTransport, AutoCloseable {
     public void subscribeToTask(TaskIdParams request, Consumer<StreamingEventKind> eventConsumer,
             Consumer<Throwable> errorConsumer, @Nullable ClientCallContext context) throws A2AClientException {
         checkNotNullParam("request", request);
+        HttpEndpoint.checkPathSegment(request.id());
         org.a2aproject.sdk.grpc.SubscribeToTaskRequest.Builder builder = org.a2aproject.sdk.grpc.SubscribeToTaskRequest.newBuilder();
         builder.setId(request.id());
         if (request.tenant() != null) {
@@ -468,7 +479,7 @@ public class RestTransport implements ClientTransport, AutoCloseable {
         SSEEventListener sseEventListener = new SSEEventListener(eventConsumer, errorConsumer);
         try {
             org.a2aproject.sdk.grpc.SubscribeToTaskRequestOrBuilder effective = InterceptorPayloads.cast(payloadAndHeaders.getPayload(), org.a2aproject.sdk.grpc.SubscribeToTaskRequestOrBuilder.class);
-            String url = Utils.buildBaseUrl(agentInterface, effective.getTenant()) + String.format("/tasks/%1s:subscribe", effective.getId());
+            String url = Utils.buildBaseUrl(agentInterface, effective.getTenant()) + String.format("/tasks/%1s:subscribe", HttpEndpoint.pathSegment(effective.getId()));
             A2AHttpClient.PostBuilder postBuilder = createPostBuilder(url, payloadAndHeaders, false);
             var streamFuture = streams.track(postBuilder.postAsyncSSE(
                     event -> sseEventListener.onMessage(event, ref.get()),

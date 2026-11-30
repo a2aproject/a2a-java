@@ -258,14 +258,16 @@ class RestInterceptorWireTest {
                                 if (payload
                                         instanceof
                                         org.a2aproject.sdk.grpc.ListTasksRequest.Builder b)
-                                    b.clearHistoryLength().clearIncludeArtifacts();
+                                    b.clearContextId().clearStatus().clearPageToken()
+                                            .clearHistoryLength().clearIncludeArtifacts();
                                 return new PayloadAndHeaders(payload, headers);
                             }
                         };
                 var cleared = new RestTransport(null, card, iface, List.of(clear));
                 cleared.getTask(new TaskQueryParams("orig", 5), null);
                 assertEquals("GET /defaulttenant/tasks/orig", queue.poll(5, TimeUnit.SECONDS));
-                var list = new ListTasksParams(null, null, null, null, 5, null, true, null);
+                var list = new ListTasksParams("original", org.a2aproject.sdk.spec.TaskState.TASK_STATE_WORKING,
+                        null, "cursor", 5, null, true, null);
                 cleared.listTasks(list, null);
                 assertEquals("GET /defaulttenant/tasks", queue.poll(5, TimeUnit.SECONDS));
                 var plain = new RestTransport(null, card, iface, null);
@@ -280,9 +282,7 @@ class RestInterceptorWireTest {
                                 null,
                                 null);
                 plain.listTasks(explicitDefaults, null);
-                assertEquals(
-                        "GET /defaulttenant/tasks?contextId=&status=TASK_STATE_UNSPECIFIED&pageToken=",
-                        queue.poll(5, TimeUnit.SECONDS));
+                assertEquals("GET /defaulttenant/tasks", queue.poll(5, TimeUnit.SECONDS));
                 ClientCallInterceptor nullPayload =
                         new ClientCallInterceptor() {
                             @Override
