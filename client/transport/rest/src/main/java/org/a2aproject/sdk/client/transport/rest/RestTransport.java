@@ -29,7 +29,9 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 import com.google.protobuf.InvalidProtocolBufferException;
+import com.google.protobuf.Message;
 import com.google.protobuf.MessageOrBuilder;
+import com.google.protobuf.Timestamp;
 import com.google.protobuf.util.JsonFormat;
 import org.a2aproject.sdk.client.http.A2AHttpClient;
 import org.a2aproject.sdk.client.http.A2AHttpClientConfiguration;
@@ -38,15 +40,17 @@ import org.a2aproject.sdk.client.http.A2AHttpClientFactory.ClientSelection;
 import org.a2aproject.sdk.client.http.A2AHttpResponse;
 import org.a2aproject.sdk.client.http.HttpEndpoint;
 import org.a2aproject.sdk.client.http.HttpStreamLifecycle;
-import org.a2aproject.sdk.common.A2AHeaders;
 import org.a2aproject.sdk.client.transport.rest.sse.SSEEventListener;
 import org.a2aproject.sdk.client.transport.spi.ClientTransport;
 import org.a2aproject.sdk.client.transport.spi.HttpTransportSecurity;
 import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallContext;
 import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallInterceptor;
+import org.a2aproject.sdk.client.transport.spi.interceptors.ClientRoutingInterceptor;
 import org.a2aproject.sdk.client.transport.spi.interceptors.PayloadAndHeaders;
+import org.a2aproject.sdk.common.A2AHeaders;
 import org.a2aproject.sdk.grpc.utils.ProtoJsonUtils;
 import org.a2aproject.sdk.grpc.utils.ProtoUtils;
+import org.a2aproject.sdk.grpc.utils.RequestTenant;
 import org.a2aproject.sdk.jsonrpc.common.json.JsonProcessingException;
 import org.a2aproject.sdk.jsonrpc.common.json.JsonUtil;
 import org.a2aproject.sdk.jsonrpc.common.wrappers.ListTasksResult;
@@ -80,6 +84,7 @@ public class RestTransport implements ClientTransport, AutoCloseable {
     private @Nullable final List<ClientCallInterceptor> interceptors;
     private final AgentCard agentCard;
     private final boolean followRedirects;
+    private final String credentialDestination;
 
     private final HttpStreamLifecycle streams;
 
@@ -103,6 +108,7 @@ public class RestTransport implements ClientTransport, AutoCloseable {
             @Nullable List<ClientCallInterceptor> interceptors, boolean followRedirects,
             Supplier<ClientSelection> defaultClientFactory) {
         this.agentInterface = HttpTransportSecurity.normalizeRestEndpoint(agentInterface);
+        this.credentialDestination = this.agentInterface.url();
         var selected = httpClient == null ? defaultClientFactory.get() : new ClientSelection(httpClient, false);
         this.httpClient = selected.client();
         this.streams = new HttpStreamLifecycle(selected);
@@ -115,9 +121,12 @@ public class RestTransport implements ClientTransport, AutoCloseable {
     public EventKind sendMessage(MessageSendParams messageSendParams, @Nullable ClientCallContext context) throws A2AClientException {
         checkNotNullParam("messageSendParams", messageSendParams);
         org.a2aproject.sdk.grpc.SendMessageRequest.Builder builder = org.a2aproject.sdk.grpc.SendMessageRequest.newBuilder(ProtoUtils.ToProto.sendMessageRequest(messageSendParams));
-        PayloadAndHeaders payloadAndHeaders = applyInterceptors(SEND_MESSAGE_METHOD, builder, agentCard, context);
+        var call = prepareRequest(messageSendParams.tenant(), SEND_MESSAGE_METHOD, builder, context);
+        String baseUrl = call.baseUrl();
+        PayloadAndHeaders payloadAndHeaders = call.payloadAndHeaders();
         try {
-            String httpResponseBody = sendPostRequest(Utils.buildBaseUrl(agentInterface, InterceptorPayloads.cast(payloadAndHeaders.getPayload(), org.a2aproject.sdk.grpc.SendMessageRequestOrBuilder.class).getTenant()) + "/message:send", payloadAndHeaders);
+            InterceptorPayloads.requireType(payloadAndHeaders.getPayload(), org.a2aproject.sdk.grpc.SendMessageRequestOrBuilder.class);
+            String httpResponseBody = sendPostRequest(baseUrl + "/message:send", payloadAndHeaders);
             org.a2aproject.sdk.grpc.SendMessageResponse.Builder responseBuilder = org.a2aproject.sdk.grpc.SendMessageResponse.newBuilder();
             ProtoJsonUtils.mergeIgnoringUnknownFields(httpResponseBody, responseBuilder);
             if (responseBuilder.hasMessage()) {
@@ -140,12 +149,15 @@ public class RestTransport implements ClientTransport, AutoCloseable {
         checkNotNullParam("eventConsumer", eventConsumer);
         checkNotNullParam("messageSendParams", messageSendParams);
         org.a2aproject.sdk.grpc.SendMessageRequest.Builder builder = org.a2aproject.sdk.grpc.SendMessageRequest.newBuilder(ProtoUtils.ToProto.sendMessageRequest(messageSendParams));
-        PayloadAndHeaders payloadAndHeaders = applyInterceptors(SEND_STREAMING_MESSAGE_METHOD, builder, agentCard, context);
+        var call = prepareRequest(messageSendParams.tenant(), SEND_STREAMING_MESSAGE_METHOD, builder, context);
+        String baseUrl = call.baseUrl();
+        PayloadAndHeaders payloadAndHeaders = call.payloadAndHeaders();
         AtomicReference<CompletableFuture<Void>> ref = new AtomicReference<>();
         SSEEventListener sseEventListener = new SSEEventListener(eventConsumer, errorConsumer);
         try {
+            InterceptorPayloads.requireType(payloadAndHeaders.getPayload(), org.a2aproject.sdk.grpc.SendMessageRequestOrBuilder.class);
             A2AHttpClient.PostBuilder postBuilder = createPostBuilder(
-                    Utils.buildBaseUrl(agentInterface, InterceptorPayloads.cast(payloadAndHeaders.getPayload(), org.a2aproject.sdk.grpc.SendMessageRequestOrBuilder.class).getTenant()) + "/message:stream",
+                    baseUrl + "/message:stream",
                     payloadAndHeaders,
                     false);
             var streamFuture = streams.track(postBuilder.postAsyncSSE(
@@ -176,19 +188,17 @@ public class RestTransport implements ClientTransport, AutoCloseable {
         if (taskQueryParams.historyLength() != null) {
             builder.setHistoryLength(taskQueryParams.historyLength());
         }
-        if (taskQueryParams.tenant() != null) {
-            builder.setTenant(taskQueryParams.tenant());
-        }
-        PayloadAndHeaders payloadAndHeaders = applyInterceptors(GET_TASK_METHOD, builder, agentCard, context);
+        var call = prepareRequest(taskQueryParams.tenant(), GET_TASK_METHOD, builder, context);
+        String baseUrl = call.baseUrl();
+        PayloadAndHeaders payloadAndHeaders = call.payloadAndHeaders();
         try {
-            org.a2aproject.sdk.grpc.GetTaskRequestOrBuilder effective = InterceptorPayloads.cast(payloadAndHeaders.getPayload(), org.a2aproject.sdk.grpc.GetTaskRequestOrBuilder.class);
-            StringBuilder url = new StringBuilder(Utils.buildBaseUrl(agentInterface, effective.getTenant()));
+            var effective = InterceptorPayloads.cast(payloadAndHeaders.getPayload(),
+                    org.a2aproject.sdk.grpc.GetTaskRequestOrBuilder.class);
+            String url = baseUrl + "/tasks/" + HttpEndpoint.pathSegment(effective.getId());
             if (effective.hasHistoryLength()) {
-                url.append(String.format("/tasks/%s?historyLength=%d", HttpEndpoint.pathSegment(effective.getId()), effective.getHistoryLength()));
-            } else {
-                url.append(String.format("/tasks/%1s", HttpEndpoint.pathSegment(effective.getId())));
+                url += "?historyLength=" + effective.getHistoryLength();
             }
-            A2AHttpClient.GetBuilder getBuilder = httpClient.createGet().url(url.toString());
+            A2AHttpClient.GetBuilder getBuilder = httpClient.createGet().url(url);
             addStandardHeaders(getBuilder, payloadAndHeaders);
             A2AHttpResponse response = getBuilder.get();
             if (!response.success()) {
@@ -210,10 +220,14 @@ public class RestTransport implements ClientTransport, AutoCloseable {
         checkNotNullParam("taskIdParams", taskIdParams);
         HttpEndpoint.checkPathSegment(taskIdParams.id());
         org.a2aproject.sdk.grpc.CancelTaskRequest.Builder builder = org.a2aproject.sdk.grpc.CancelTaskRequest.newBuilder(ProtoUtils.ToProto.cancelTaskRequest(taskIdParams));
-        PayloadAndHeaders payloadAndHeaders = applyInterceptors(CANCEL_TASK_METHOD, builder, agentCard, context);
+        var call = prepareRequest(taskIdParams.tenant(), CANCEL_TASK_METHOD, builder, context);
+        String baseUrl = call.baseUrl();
+        PayloadAndHeaders payloadAndHeaders = call.payloadAndHeaders();
         try {
-            org.a2aproject.sdk.grpc.CancelTaskRequestOrBuilder effective = InterceptorPayloads.cast(payloadAndHeaders.getPayload(), org.a2aproject.sdk.grpc.CancelTaskRequestOrBuilder.class);
-            String httpResponseBody = sendPostRequest(Utils.buildBaseUrl(agentInterface, effective.getTenant()) + String.format("/tasks/%1s:cancel", HttpEndpoint.pathSegment(effective.getId())), payloadAndHeaders);
+            var effective = InterceptorPayloads.cast(payloadAndHeaders.getPayload(),
+                    org.a2aproject.sdk.grpc.CancelTaskRequestOrBuilder.class);
+            String url = baseUrl + "/tasks/" + HttpEndpoint.pathSegment(effective.getId()) + ":cancel";
+            String httpResponseBody = sendPostRequest(url, payloadAndHeaders);
             org.a2aproject.sdk.grpc.Task.Builder responseBuilder = org.a2aproject.sdk.grpc.Task.newBuilder();
             ProtoJsonUtils.mergeIgnoringUnknownFields(httpResponseBody, responseBuilder);
             return ProtoUtils.FromProto.task(responseBuilder);
@@ -250,18 +264,21 @@ public class RestTransport implements ClientTransport, AutoCloseable {
             builder.setIncludeArtifacts(request.includeArtifacts());
         }
         if (request.statusTimestampAfter() != null) {
-            builder.setStatusTimestampAfter(com.google.protobuf.Timestamp.newBuilder()
+            builder.setStatusTimestampAfter(Timestamp.newBuilder()
                     .setSeconds(request.statusTimestampAfter().getEpochSecond())
                     .setNanos(request.statusTimestampAfter().getNano())
                     .build());
         }
 
-        PayloadAndHeaders payloadAndHeaders = applyInterceptors(LIST_TASK_METHOD, builder, agentCard, context);
+        var call = prepareRequest(request.tenant(), LIST_TASK_METHOD, builder, context);
+        String baseUrl = call.baseUrl();
+        PayloadAndHeaders payloadAndHeaders = call.payloadAndHeaders();
 
         try {
             // Build query string
-            org.a2aproject.sdk.grpc.ListTasksRequestOrBuilder effective = InterceptorPayloads.cast(payloadAndHeaders.getPayload(), org.a2aproject.sdk.grpc.ListTasksRequestOrBuilder.class);
-            StringBuilder urlBuilder = new StringBuilder(Utils.buildBaseUrl(agentInterface, effective.getTenant()));
+            org.a2aproject.sdk.grpc.ListTasksRequestOrBuilder effective = InterceptorPayloads.cast(payloadAndHeaders.getPayload(),
+                    org.a2aproject.sdk.grpc.ListTasksRequestOrBuilder.class);
+            StringBuilder urlBuilder = new StringBuilder(baseUrl);
             urlBuilder.append("/tasks");
             String queryParams = buildListTasksQueryString(effective);
             if (!queryParams.isEmpty()) {
@@ -291,7 +308,6 @@ public class RestTransport implements ClientTransport, AutoCloseable {
         }
     }
 
-    
     private String buildListTasksQueryString(org.a2aproject.sdk.grpc.ListTasksRequestOrBuilder request) {
         List<String> queryParts = new ArrayList<>();
         if (!request.getContextId().isEmpty()) {
@@ -337,10 +353,14 @@ public class RestTransport implements ClientTransport, AutoCloseable {
         HttpEndpoint.checkPathSegment(request.taskId());
         org.a2aproject.sdk.grpc.TaskPushNotificationConfig.Builder builder
                 = ProtoUtils.ToProto.taskPushNotificationConfig(request).toBuilder();
-        PayloadAndHeaders payloadAndHeaders = applyInterceptors(SET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD, builder, agentCard, context);
+        var call = prepareRequest(request.tenant(), SET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD, builder, context);
+        String baseUrl = call.baseUrl();
+        PayloadAndHeaders payloadAndHeaders = call.payloadAndHeaders();
         try {
-            org.a2aproject.sdk.grpc.TaskPushNotificationConfigOrBuilder effective = InterceptorPayloads.cast(payloadAndHeaders.getPayload(), org.a2aproject.sdk.grpc.TaskPushNotificationConfigOrBuilder.class);
-            String httpResponseBody = sendPostRequest(Utils.buildBaseUrl(agentInterface, effective.getTenant()) + String.format("/tasks/%1s/pushNotificationConfigs", HttpEndpoint.pathSegment(effective.getTaskId())), payloadAndHeaders);
+            var effective = InterceptorPayloads.cast(payloadAndHeaders.getPayload(),
+                    org.a2aproject.sdk.grpc.TaskPushNotificationConfigOrBuilder.class);
+            String url = baseUrl + "/tasks/" + HttpEndpoint.pathSegment(effective.getTaskId()) + "/pushNotificationConfigs";
+            String httpResponseBody = sendPostRequest(url, payloadAndHeaders);
             org.a2aproject.sdk.grpc.TaskPushNotificationConfig.Builder responseBuilder = org.a2aproject.sdk.grpc.TaskPushNotificationConfig.newBuilder();
             ProtoJsonUtils.mergeIgnoringUnknownFields(httpResponseBody, responseBuilder);
             return ProtoUtils.FromProto.taskPushNotificationConfig(responseBuilder);
@@ -358,26 +378,22 @@ public class RestTransport implements ClientTransport, AutoCloseable {
         org.a2aproject.sdk.grpc.GetTaskPushNotificationConfigRequest.Builder builder
                 = org.a2aproject.sdk.grpc.GetTaskPushNotificationConfigRequest.newBuilder();
         builder.setTaskId(request.taskId());
-        if (request.id() != null && !request.id().isEmpty()) {
-            HttpEndpoint.checkPathSegment(request.id());
-            builder.setId(request.id());
+        String configId = request.id();
+        if (configId != null && !configId.isEmpty()) {
+            HttpEndpoint.checkPathSegment(configId);
+            builder.setId(configId);
         }
-        if (request.tenant() != null) {
-            builder.setTenant(request.tenant());
-        }
-        PayloadAndHeaders payloadAndHeaders = applyInterceptors(GET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD, builder,
-                agentCard, context);
+        var call = prepareRequest(request.tenant(), GET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD, builder, context);
         try {
-            org.a2aproject.sdk.grpc.GetTaskPushNotificationConfigRequestOrBuilder effective = InterceptorPayloads.cast(payloadAndHeaders.getPayload(), org.a2aproject.sdk.grpc.GetTaskPushNotificationConfigRequestOrBuilder.class);
-            StringBuilder url = new StringBuilder(Utils.buildBaseUrl(agentInterface, effective.getTenant()));
-            String configId = effective.getId();
-            if (!configId.isEmpty()) {
-                url.append(String.format("/tasks/%1s/pushNotificationConfigs/%2s", HttpEndpoint.pathSegment(effective.getTaskId()), HttpEndpoint.pathSegment(configId)));
-            } else {
-                url.append(String.format("/tasks/%1s/pushNotificationConfigs/", HttpEndpoint.pathSegment(effective.getTaskId())));
+            var effective = InterceptorPayloads.cast(call.payloadAndHeaders().getPayload(),
+                    org.a2aproject.sdk.grpc.GetTaskPushNotificationConfigRequestOrBuilder.class);
+            String url = call.baseUrl() + "/tasks/" + HttpEndpoint.pathSegment(effective.getTaskId())
+                    + "/pushNotificationConfigs/";
+            if (!effective.getId().isEmpty()) {
+                url += HttpEndpoint.pathSegment(effective.getId());
             }
-            A2AHttpClient.GetBuilder getBuilder = httpClient.createGet().url(url.toString());
-            addStandardHeaders(getBuilder, payloadAndHeaders);
+            A2AHttpClient.GetBuilder getBuilder = httpClient.createGet().url(url);
+            addStandardHeaders(getBuilder, call.payloadAndHeaders());
             A2AHttpResponse response = getBuilder.get();
             if (!response.success()) {
                 throw RestErrorMapper.mapRestError(response);
@@ -409,12 +425,14 @@ public class RestTransport implements ClientTransport, AutoCloseable {
         if (request.pageToken() != null && !request.pageToken().isEmpty()) {
             builder.setPageToken(request.pageToken());
         }
-        PayloadAndHeaders payloadAndHeaders = applyInterceptors(LIST_TASK_PUSH_NOTIFICATION_CONFIG_METHOD, builder,
-                agentCard, context);
+        var call = prepareRequest(request.tenant(), LIST_TASK_PUSH_NOTIFICATION_CONFIG_METHOD, builder, context);
+        String baseUrl = call.baseUrl();
+        PayloadAndHeaders payloadAndHeaders = call.payloadAndHeaders();
         try {
-            org.a2aproject.sdk.grpc.ListTaskPushNotificationConfigsRequestOrBuilder effective = InterceptorPayloads.cast(payloadAndHeaders.getPayload(), org.a2aproject.sdk.grpc.ListTaskPushNotificationConfigsRequestOrBuilder.class);
-            StringBuilder urlBuilder = new StringBuilder(Utils.buildBaseUrl(agentInterface, effective.getTenant()));
-            urlBuilder.append(String.format("/tasks/%1s/pushNotificationConfigs", HttpEndpoint.pathSegment(effective.getTaskId())));
+            var effective = InterceptorPayloads.cast(payloadAndHeaders.getPayload(),
+                    org.a2aproject.sdk.grpc.ListTaskPushNotificationConfigsRequestOrBuilder.class);
+            StringBuilder urlBuilder = new StringBuilder(baseUrl).append("/tasks/")
+                    .append(HttpEndpoint.pathSegment(effective.getTaskId())).append("/pushNotificationConfigs");
             String queryString = buildListPushNotificationConfigsQueryString(effective);
             if (!queryString.isEmpty()) {
                 urlBuilder.append("?").append(queryString);
@@ -441,15 +459,16 @@ public class RestTransport implements ClientTransport, AutoCloseable {
         checkNotNullParam("request", request);
         HttpEndpoint.checkPathSegment(request.taskId());
         HttpEndpoint.checkPathSegment(request.id());
-        org.a2aproject.sdk.grpc.DeleteTaskPushNotificationConfigRequest.Builder builder = org.a2aproject.sdk.grpc.DeleteTaskPushNotificationConfigRequest.newBuilder().setTaskId(request.taskId()).setId(request.id());
-        if (request.tenant() != null) {
-            builder.setTenant(request.tenant());
-        }
-        PayloadAndHeaders payloadAndHeaders = applyInterceptors(DELETE_TASK_PUSH_NOTIFICATION_CONFIG_METHOD, builder,
-                agentCard, context);
+        var builder = org.a2aproject.sdk.grpc.DeleteTaskPushNotificationConfigRequest.newBuilder()
+                .setTaskId(request.taskId()).setId(request.id());
+        var call = prepareRequest(request.tenant(), DELETE_TASK_PUSH_NOTIFICATION_CONFIG_METHOD, builder, context);
+        String baseUrl = call.baseUrl();
+        PayloadAndHeaders payloadAndHeaders = call.payloadAndHeaders();
         try {
-            org.a2aproject.sdk.grpc.DeleteTaskPushNotificationConfigRequestOrBuilder effective = InterceptorPayloads.cast(payloadAndHeaders.getPayload(), org.a2aproject.sdk.grpc.DeleteTaskPushNotificationConfigRequestOrBuilder.class);
-            String url = Utils.buildBaseUrl(agentInterface, effective.getTenant()) + String.format("/tasks/%1s/pushNotificationConfigs/%2s", HttpEndpoint.pathSegment(effective.getTaskId()), HttpEndpoint.pathSegment(effective.getId()));
+            var effective = InterceptorPayloads.cast(payloadAndHeaders.getPayload(),
+                    org.a2aproject.sdk.grpc.DeleteTaskPushNotificationConfigRequestOrBuilder.class);
+            String url = baseUrl + "/tasks/" + HttpEndpoint.pathSegment(effective.getTaskId())
+                    + "/pushNotificationConfigs/" + HttpEndpoint.pathSegment(effective.getId());
             A2AHttpClient.DeleteBuilder deleteBuilder = httpClient.createDelete().url(url);
             addStandardHeaders(deleteBuilder, payloadAndHeaders);
             A2AHttpResponse response = deleteBuilder.delete();
@@ -470,16 +489,15 @@ public class RestTransport implements ClientTransport, AutoCloseable {
         HttpEndpoint.checkPathSegment(request.id());
         org.a2aproject.sdk.grpc.SubscribeToTaskRequest.Builder builder = org.a2aproject.sdk.grpc.SubscribeToTaskRequest.newBuilder();
         builder.setId(request.id());
-        if (request.tenant() != null) {
-            builder.setTenant(request.tenant());
-        }
-        PayloadAndHeaders payloadAndHeaders = applyInterceptors(SUBSCRIBE_TO_TASK_METHOD, builder,
-                agentCard, context);
+        var call = prepareRequest(request.tenant(), SUBSCRIBE_TO_TASK_METHOD, builder, context);
+        String baseUrl = call.baseUrl();
+        PayloadAndHeaders payloadAndHeaders = call.payloadAndHeaders();
         AtomicReference<CompletableFuture<Void>> ref = new AtomicReference<>();
         SSEEventListener sseEventListener = new SSEEventListener(eventConsumer, errorConsumer);
         try {
-            org.a2aproject.sdk.grpc.SubscribeToTaskRequestOrBuilder effective = InterceptorPayloads.cast(payloadAndHeaders.getPayload(), org.a2aproject.sdk.grpc.SubscribeToTaskRequestOrBuilder.class);
-            String url = Utils.buildBaseUrl(agentInterface, effective.getTenant()) + String.format("/tasks/%1s:subscribe", HttpEndpoint.pathSegment(effective.getId()));
+            var effective = InterceptorPayloads.cast(payloadAndHeaders.getPayload(),
+                    org.a2aproject.sdk.grpc.SubscribeToTaskRequestOrBuilder.class);
+            String url = baseUrl + "/tasks/" + HttpEndpoint.pathSegment(effective.getId()) + ":subscribe";
             A2AHttpClient.PostBuilder postBuilder = createPostBuilder(url, payloadAndHeaders, false);
             var streamFuture = streams.track(postBuilder.postAsyncSSE(
                     event -> sseEventListener.onMessage(event, ref.get()),
@@ -507,13 +525,11 @@ public class RestTransport implements ClientTransport, AutoCloseable {
             if (params.tenant() != null) {
                 builder.setTenant(params.tenant());
             }
-            PayloadAndHeaders payloadAndHeaders = applyInterceptors(GET_EXTENDED_AGENT_CARD_METHOD, builder, agentCard, context);
-            org.a2aproject.sdk.grpc.GetExtendedAgentCardRequestOrBuilder interceptedRequest =
-                    InterceptorPayloads.cast(payloadAndHeaders.getPayload(),
-                            org.a2aproject.sdk.grpc.GetExtendedAgentCardRequestOrBuilder.class);
-            String url = Utils.buildBaseUrl(agentInterface, interceptedRequest.getTenant()) + "/extendedAgentCard";
-            A2AHttpClient.GetBuilder getBuilder = httpClient.createGet().url(url);
-            addStandardHeaders(getBuilder, payloadAndHeaders);
+            var call = prepareRequest(params.tenant(), GET_EXTENDED_AGENT_CARD_METHOD, builder, context);
+            InterceptorPayloads.requireType(call.payloadAndHeaders().getPayload(),
+                    org.a2aproject.sdk.grpc.GetExtendedAgentCardRequestOrBuilder.class);
+            A2AHttpClient.GetBuilder getBuilder = httpClient.createGet().url(call.baseUrl() + "/extendedAgentCard");
+            addStandardHeaders(getBuilder, call.payloadAndHeaders());
             A2AHttpResponse response = getBuilder.get();
             if (!response.success()) {
                 throw RestErrorMapper.mapRestError(response);
@@ -528,29 +544,44 @@ public class RestTransport implements ClientTransport, AutoCloseable {
     }
 
     /**
-     * Cancels active streams and reports a {@link java.util.concurrent.CancellationException}
-     * to their terminal handlers. JSON-RPC transports report normal completion on shutdown.
+     * Cancels active streams and releases the HTTP client created by this transport, if closeable.
+     * Each interrupted stream receives a cancellation error through its terminal callback.
+     * Subsequent close calls have no effect.
      */
     @Override
     public void close() {
         streams.close();
     }
 
-    private PayloadAndHeaders applyInterceptors(String methodName, MessageOrBuilder payload,
-            AgentCard agentCard, @Nullable ClientCallContext clientCallContext) {
-        PayloadAndHeaders payloadAndHeaders = new PayloadAndHeaders(payload, getHttpHeaders(clientCallContext));
-        if (interceptors != null && !interceptors.isEmpty()) {
-            for (ClientCallInterceptor interceptor : interceptors) {
-                payloadAndHeaders = interceptor.intercept(methodName, payloadAndHeaders.getPayload(),
-                        payloadAndHeaders.getHeaders(), agentCard, clientCallContext);
+    private record RoutedRequest(String baseUrl, PayloadAndHeaders payloadAndHeaders) {
+    }
+
+    private RoutedRequest prepareRequest(@Nullable String requestTenant, String methodName, Message.Builder payload,
+            @Nullable ClientCallContext context) {
+        String initialTenant = requestTenant == null || requestTenant.isBlank() ? agentInterface.tenant() : requestTenant;
+        String tenant = ClientRoutingInterceptor.selectTenant(interceptors, credentialDestination, methodName,
+                initialTenant, agentCard, context);
+        String tenantPath = tenant == null ? "" : "/" + tenant;
+        String baseUrl = credentialDestination.endsWith(tenantPath) ? credentialDestination : credentialDestination + tenantPath;
+        RequestTenant.set(payload, tenant);
+        var call = new PayloadAndHeaders(payload, getHttpHeaders(context));
+        if (interceptors != null) {
+            for (var interceptor : interceptors) {
+                if (interceptor instanceof ClientRoutingInterceptor) {
+                    continue;
+                }
+                call = interceptor.intercept(methodName,
+                        call.getPayload(), call.getHeaders(), agentCard, context);
+                RequestTenant.requireUnchanged(call.getPayload(), tenant);
             }
+            call = new PayloadAndHeaders(call.getPayload(), call.getHeaders());
         }
-        return payloadAndHeaders;
+        return new RoutedRequest(baseUrl, call);
     }
 
     private String sendPostRequest(String url, PayloadAndHeaders payloadAndHeaders) throws IOException, InterruptedException, JsonProcessingException {
         MessageOrBuilder payload = InterceptorPayloads.cast(payloadAndHeaders.getPayload(), MessageOrBuilder.class);
-        String body = payload != null ? ProtoJsonUtils.toJson(JsonFormat.printer(), payload) : "";
+        String body = ProtoJsonUtils.toJson(JsonFormat.printer(), payload);
         if (LOGGER.isLoggable(Level.FINE)) {
             LOGGER.fine(body);
         }
@@ -585,20 +616,16 @@ public class RestTransport implements ClientTransport, AutoCloseable {
                 .followRedirects(followRedirects)
                 .body(body);
 
-        if (payloadAndHeaders.getHeaders() != null) {
-            for (Map.Entry<String, String> entry : payloadAndHeaders.getHeaders().entrySet()) {
-                postBuilder.addHeader(entry.getKey(), entry.getValue());
-            }
+        for (Map.Entry<String, String> entry : payloadAndHeaders.getHeaders().entrySet()) {
+            postBuilder.addHeader(entry.getKey(), entry.getValue());
         }
         return postBuilder;
     }
 
     private static <T extends A2AHttpClient.Builder<T>> void addStandardHeaders(T builder, PayloadAndHeaders payloadAndHeaders) {
         builder.addHeader(A2AHeaders.A2A_VERSION, AgentInterface.CURRENT_PROTOCOL_VERSION);
-        if (payloadAndHeaders.getHeaders() != null) {
-            for (Map.Entry<String, String> entry : payloadAndHeaders.getHeaders().entrySet()) {
-                builder.addHeader(entry.getKey(), entry.getValue());
-            }
+        for (Map.Entry<String, String> entry : payloadAndHeaders.getHeaders().entrySet()) {
+            builder.addHeader(entry.getKey(), entry.getValue());
         }
     }
 
