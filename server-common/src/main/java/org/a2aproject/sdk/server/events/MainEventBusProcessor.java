@@ -105,13 +105,42 @@ public class MainEventBusProcessor implements Runnable {
      */
     private final ConcurrentHashMap<String, Task> initialTasks = new ConcurrentHashMap<>();
 
+    /** The number of lock stripes; a power of two. */
+    static final int LOCK_STRIPES = 64;
+
     /**
-     * Held by {@link #processEvent} from persisting an event until it has been distributed to the
-     * ChildQueues, and by {@link #withEventProcessingPaused} callers. A caller that reads a task from
-     * the TaskStore and then taps its queue under this lock therefore sees every event either in the
-     * stored task or on its new ChildQueue, never in neither.
+     * Per-task locks, striped by task ID. A task's stripe is held by {@link #processEvent} from
+     * persisting an event of that task until it has been distributed to the ChildQueues, and by
+     * {@link #withEventProcessingPaused} callers for that task. A caller that reads a task from the
+     * TaskStore and then taps its queue under the task's stripe therefore sees every event of the task
+     * either in the stored task or on its new ChildQueue, never in neither. The invariant concerns one
+     * task only, so a subscriber holding one task's stripe does not hold up the events of other tasks
+     * on other stripes. The processor is single-threaded, though: once it takes an event of the held
+     * task, it waits for the stripe, and the events queued after that one wait with it. A fixed set of
+     * stripes keeps memory bounded and needs no cleanup when a task ends.
      */
-    private final Object persistAndDistributeLock = new Object();
+    private final Object[] persistAndDistributeLocks = newLocks();
+
+    private static Object[] newLocks() {
+        Object[] locks = new Object[LOCK_STRIPES];
+        for (int i = 0; i < LOCK_STRIPES; i++) {
+            locks[i] = new Object();
+        }
+        return locks;
+    }
+
+    /** The stripe index of a task ID (a null ID uses stripe 0). */
+    static int stripe(@Nullable String taskId) {
+        if (taskId == null) {
+            return 0;
+        }
+        int h = taskId.hashCode();
+        return (h ^ (h >>> 16)) & (LOCK_STRIPES - 1);
+    }
+
+    private Object lockFor(@Nullable String taskId) {
+        return persistAndDistributeLocks[stripe(taskId)];
+    }
 
     private MainEventBus eventBus;
 
@@ -247,19 +276,25 @@ public class MainEventBusProcessor implements Runnable {
     }
 
     /**
-     * Runs {@code action} while no event is between being persisted and being distributed.
+     * Runs {@code action} while no event of the task is between being persisted and being distributed.
      * <p>
      * Used by subscribe: reading the task from the TaskStore and tapping its queue inside one
-     * call means every event is either already in the task read or still to be distributed to the
-     * new ChildQueue. The action must not wait for this processor.
+     * call means every event of the task is either already in the task read or still to be
+     * distributed to the new ChildQueue. Events of other tasks whose IDs map to other stripes are not
+     * held up while the processor is not itself waiting for this task's stripe (see
+     * {@code persistAndDistributeLocks}). The action
+     * must not wait for this processor, and must not call this method for another task, directly or
+     * through a callback it runs (for example a {@code TaskStreamLifecycleHook}): two subscribers
+     * nesting the stripes of two tasks in opposite orders would deadlock.
      * </p>
      *
+     * @param taskId the task whose event processing is paused
      * @param action the action to run
      * @param <T> the action's result type
      * @return the action's result
      */
-    public <T> T withEventProcessingPaused(Supplier<T> action) {
-        synchronized (persistAndDistributeLock) {
+    public <T> T withEventProcessingPaused(String taskId, Supplier<T> action) {
+        synchronized (lockFor(taskId)) {
             return action.get();
         }
     }
@@ -303,7 +338,7 @@ public class MainEventBusProcessor implements Runnable {
         boolean isReplicated = context.eventQueueItem().isReplicated();
         int childCount;
         try {
-            synchronized (persistAndDistributeLock) {
+            synchronized (lockFor(taskId)) {
                 // Step 1: Update TaskStore FIRST (persistence before clients see it)
                 // If this throws, we distribute an error to ensure "persist before client visibility"
 

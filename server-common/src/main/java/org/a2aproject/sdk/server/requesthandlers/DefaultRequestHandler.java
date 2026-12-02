@@ -1353,9 +1353,10 @@ public class DefaultRequestHandler implements RequestHandler {
         validateRequiredId(context, "id", params.id());
         LOGGER.debug("onSubscribeToTask - taskId: {}", params.id());
         enforceRead(context, params.id(), TaskOperation.SUBSCRIBE_TO_TASK);
-        // Read the task and tap its queue with event processing paused: every event is then either
-        // in the snapshot read here or still to be distributed to the tapped queue.
-        SubscribeStart start = mainEventBusProcessor.withEventProcessingPaused(() -> readAndTap(params.id()));
+        // Read the task and tap its queue with the task's event processing paused: every event of the task is
+        // then either in the snapshot read here or still to be distributed to the tapped queue.
+        SubscribeStart start = mainEventBusProcessor.withEventProcessingPaused(params.id(),
+                () -> readAndTap(params.id()));
         Task task = start.task();
         EventQueue queue = start.queue();
 
@@ -1380,7 +1381,7 @@ public class DefaultRequestHandler implements RequestHandler {
     private record SubscribeStart(Task task, EventQueue queue) {}
 
     /**
-     * The task read and the queue tap of {@link #onSubscribeToTask}, run with event processing paused.
+     * The task read and the queue tap of {@link #onSubscribeToTask}, run with the task's event processing paused.
      */
     private SubscribeStart readAndTap(String taskId) throws A2AError {
         Task task = taskStore.get(taskId);
