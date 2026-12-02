@@ -113,7 +113,7 @@ public final class SseResponseWriter {
                     data = Buffer.buffer(sseEvent);
                 }
 
-                response.write(data, ar -> {
+                response.write(data).onComplete(ar -> {
                     if (ar.failed() && !rc.failed()) {
                         // NullAway: upstream is guaranteed non-null after onSubscribe
                         Objects.requireNonNull(upstream).cancel();
