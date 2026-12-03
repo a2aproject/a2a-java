@@ -76,6 +76,7 @@ public class A2AServerRoutes_v0_3_Test {
         when(response.putHeader(any(CharSequence.class), any(CharSequence.class))).thenReturn(response);
         when(response.end(anyString())).thenReturn(Future.succeededFuture());
         when(response.end()).thenReturn(Future.succeededFuture());
+        when(response.write(any(io.vertx.core.buffer.Buffer.class))).thenReturn(Future.succeededFuture());
     }
 
     private JsonObject invoke(String body) {
@@ -282,7 +283,7 @@ public class A2AServerRoutes_v0_3_Test {
         routes.invokeJSONRPCHandler(request("message/stream", "null"), rc);
         assertEquals("text/event-stream", responseHeaders.get(CONTENT_TYPE));
         ArgumentCaptor<io.vertx.core.buffer.Buffer> event = ArgumentCaptor.forClass(io.vertx.core.buffer.Buffer.class);
-        verify(response).write(event.capture(), any());
+        verify(response).write(event.capture());
         String eventText = event.getValue().toString();
         assertTrue(eventText.startsWith(": SSE stream started\n\ndata: "));
         assertTrue(eventText.endsWith("\nid: 0\n\n"));
@@ -349,7 +350,7 @@ public class A2AServerRoutes_v0_3_Test {
         assertEquals("no-cache", responseHeaders.get("Cache-Control"));
         assertEquals("no", responseHeaders.get("X-Accel-Buffering"));
         ArgumentCaptor<io.vertx.core.buffer.Buffer> event = ArgumentCaptor.forClass(io.vertx.core.buffer.Buffer.class);
-        verify(response).write(event.capture(), any());
+        verify(response).write(event.capture());
         assertEquals(": SSE stream started\n\ndata: {\"jsonrpc\":\"2.0\",\"id\":\"original\",\"error\":{\"code\":-32001,\"message\":\"Task not found\"}}\nid: 0\n\n", event.getValue().toString());
         verify(response).end();
     }
