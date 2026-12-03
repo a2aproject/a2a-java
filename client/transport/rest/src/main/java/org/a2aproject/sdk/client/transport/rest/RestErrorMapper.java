@@ -36,6 +36,9 @@ public class RestErrorMapper {
 
     private record ReasonAndMetadata(String reason, @org.jspecify.annotations.Nullable Map<String, Object> metadata) {}
 
+    private static final String ERROR_INFO_TYPE = "type.googleapis.com/google.rpc.ErrorInfo";
+    private static final String A2A_DOMAIN = "a2a-protocol.org";
+
     private static final Map<String, A2AErrorCodes> REASON_MAP = Map.ofEntries(
             Map.entry("TASK_NOT_FOUND", A2AErrorCodes.TASK_NOT_FOUND),
             Map.entry("TASK_NOT_CANCELABLE", A2AErrorCodes.TASK_NOT_CANCELABLE),
@@ -111,29 +114,49 @@ public class RestErrorMapper {
     }
 
     /**
-     * Extracts the "reason" and "metadata" fields from the first entry in the "details" array.
+     * Extracts the "reason" and "metadata" fields of the A2A {@code google.rpc.ErrorInfo} in the "details" array.
+     * <p>
+     * The details can hold other types (e.g. {@code google.rpc.BadRequest}) in any order, so the
+     * {@code ErrorInfo} of the {@code a2a-protocol.org} domain is looked up first, as the gRPC transport
+     * does. Without one, the first detail that has a "reason" is used.
      */
     private static @org.jspecify.annotations.Nullable ReasonAndMetadata extractReasonAndMetadata(JsonObject errorObj) {
         if (errorObj.has("details") && errorObj.get("details").isJsonArray()) {
-            var details = errorObj.getAsJsonArray("details");
-            if (!details.isEmpty() && details.get(0).isJsonObject()) {
-                JsonObject detail = details.get(0).getAsJsonObject();
-                if (detail.has("reason") && detail.get("reason").isJsonPrimitive()) {
-                    String reason = detail.get("reason").getAsString();
-                    Map<String, Object> metadata = null;
-                    if (detail.has("metadata") && detail.get("metadata").isJsonObject()) {
-                        JsonObject metaObj = detail.getAsJsonObject("metadata");
-                        Map<String, Object> metaMap = new HashMap<>();
-                        for (var entry : metaObj.entrySet()) {
-                            metaMap.put(entry.getKey(), JsonUtil.OBJECT_MAPPER.fromJson(entry.getValue(), Object.class));
-                        }
-                        metadata = metaMap;
-                    }
-                    return new ReasonAndMetadata(reason, metadata);
+            JsonObject fallback = null;
+            for (JsonElement element : errorObj.getAsJsonArray("details")) {
+                if (!element.isJsonObject()) {
+                    continue;
                 }
+                JsonObject detail = element.getAsJsonObject();
+                if (!detail.has("reason") || !detail.get("reason").isJsonPrimitive()) {
+                    continue;
+                }
+                if (ERROR_INFO_TYPE.equals(stringField(detail, "@type")) && A2A_DOMAIN.equals(stringField(detail, "domain"))) {
+                    return toReasonAndMetadata(detail);
+                }
+                if (fallback == null) {
+                    fallback = detail;
+                }
+            }
+            if (fallback != null) {
+                return toReasonAndMetadata(fallback);
             }
         }
         return null;
+    }
+
+    private static ReasonAndMetadata toReasonAndMetadata(JsonObject detail) {
+        String reason = detail.get("reason").getAsString();
+        Map<String, Object> metadata = null;
+        if (detail.has("metadata") && detail.get("metadata").isJsonObject()) {
+            JsonObject metaObj = detail.getAsJsonObject("metadata");
+            Map<String, Object> metaMap = new HashMap<>();
+            for (var entry : metaObj.entrySet()) {
+                metaMap.put(entry.getKey(), JsonUtil.OBJECT_MAPPER.fromJson(entry.getValue(), Object.class));
+            }
+            metadata = metaMap;
+        }
+        return new ReasonAndMetadata(reason, metadata);
     }
 
     /**
