@@ -48,6 +48,13 @@ public record TaskPushNotificationConfig(@Nullable String id, @Nullable String t
      */
     public TaskPushNotificationConfig {
         Assert.checkNotNullParam("url", url);
+        // A task ID can be absent until the server creates the task.
+        if (taskId != null && !taskId.isEmpty()) {
+            ResourceIdValidation.check("taskId", taskId);
+        }
+        if (id != null && !id.isEmpty()) {
+            ResourceIdValidation.check("configId", id);
+        }
         Utils.validateTenant(tenant);
     }
 

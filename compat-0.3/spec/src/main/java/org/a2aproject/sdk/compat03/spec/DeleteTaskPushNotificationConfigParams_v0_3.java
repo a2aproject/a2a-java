@@ -3,7 +3,6 @@ package org.a2aproject.sdk.compat03.spec;
 import java.util.Map;
 
 
-import org.a2aproject.sdk.util.Assert;
 
 /**
  * Parameters for removing pushNotificationConfiguration associated with a Task.
@@ -11,8 +10,8 @@ import org.a2aproject.sdk.util.Assert;
 public record DeleteTaskPushNotificationConfigParams_v0_3(String id, String pushNotificationConfigId, Map<String, Object> metadata) {
 
     public DeleteTaskPushNotificationConfigParams_v0_3 {
-        Assert.checkNotNullParam("id", id);
-        Assert.checkNotNullParam("pushNotificationConfigId", pushNotificationConfigId);
+        ResourceIdValidation_v0_3.check("taskId", id);
+        ResourceIdValidation_v0_3.check("pushNotificationConfigId", pushNotificationConfigId);
     }
 
     public DeleteTaskPushNotificationConfigParams_v0_3(String id, String pushNotificationConfigId) {

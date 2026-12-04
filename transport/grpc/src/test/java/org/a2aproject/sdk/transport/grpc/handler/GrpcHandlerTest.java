@@ -1600,6 +1600,18 @@ public class GrpcHandlerTest extends AbstractA2ARequestHandlerTest {
     }
 
     @Test
+    public void testInvalidTaskIdMapsToInvalidParams() throws Exception {
+        RequestHandler customHandler = Mockito.mock(RequestHandler.class);
+        GrpcHandler handler = new TestGrpcHandler(CARD, customHandler, internalExecutor);
+        StreamRecorder<org.a2aproject.sdk.grpc.Task> recorder = StreamRecorder.create();
+
+        handler.getTask(org.a2aproject.sdk.grpc.GetTaskRequest.newBuilder().setId("..").build(), recorder);
+
+        assertGrpcReason(recorder, Status.Code.INVALID_ARGUMENT, "INVALID_PARAMS");
+        Mockito.verifyNoInteractions(customHandler);
+    }
+
+    @Test
     public void testCapabilityOperationsInvalidTenantMapsToInvalidParams() throws Exception {
         RequestHandler customHandler = Mockito.mock(RequestHandler.class);
         GrpcHandler handler = new TestGrpcHandler(CARD, customHandler, internalExecutor);

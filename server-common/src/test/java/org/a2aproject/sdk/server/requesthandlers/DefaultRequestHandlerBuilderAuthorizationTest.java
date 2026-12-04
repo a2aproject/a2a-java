@@ -178,9 +178,15 @@ class DefaultRequestHandlerBuilderAuthorizationTest {
     }
 
     @Test
-    void blankTaskIdWithoutEffectiveCardRetainsAuthorizationBehavior() {
-        assertThrows(TaskNotFoundError.class,
+    void emptyTaskIdWithoutEffectiveCardIsInvalid() {
+        assertThrows(InvalidParamsError.class,
                 () -> handler.onGetTask(new TaskQueryParams("", null, null), contextForUser("anyone")));
+    }
+
+    @Test
+    void whitespaceOnlyTaskIdWithoutEffectiveCardRetainsAuthorizationBehavior() {
+        assertThrows(TaskNotFoundError.class,
+                () -> handler.onGetTask(new TaskQueryParams("   ", null, null), contextForUser("anyone")));
     }
 
     @Nested

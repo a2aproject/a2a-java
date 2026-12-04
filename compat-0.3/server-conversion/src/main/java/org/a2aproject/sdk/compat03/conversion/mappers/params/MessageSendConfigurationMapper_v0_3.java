@@ -5,7 +5,6 @@ import org.a2aproject.sdk.compat03.conversion.mappers.config.A03ToV10MapperConfi
 import org.a2aproject.sdk.compat03.conversion.mappers.domain.TaskPushNotificationConfigMapper_v0_3;
 import org.a2aproject.sdk.compat03.spec.MessageSendConfiguration_v0_3;
 import org.a2aproject.sdk.compat03.spec.PushNotificationConfig_v0_3;
-import org.a2aproject.sdk.compat03.spec.TaskPushNotificationConfig_v0_3;
 import org.a2aproject.sdk.spec.MessageSendConfiguration;
 import org.a2aproject.sdk.spec.TaskPushNotificationConfig;
 import org.mapstruct.Mapper;
@@ -22,7 +21,7 @@ import org.mapstruct.Mapper;
  * Conversion strategy:
  * <ul>
  *   <li>{@code blocking} (v0.3) ↔ {@code returnImmediately} (v1.0): Inverse semantics - {@code returnImmediately = !blocking}</li>
- *   <li>{@code PushNotificationConfig} wraps to {@code TaskPushNotificationConfig} with empty taskId</li>
+ *   <li>{@code PushNotificationConfig} maps to {@code TaskPushNotificationConfig} without a taskId</li>
  * </ul>
  */
 @Mapper(config = A03ToV10MapperConfig.class, uses = {TaskPushNotificationConfigMapper_v0_3.class})
@@ -51,13 +50,7 @@ public interface MessageSendConfigurationMapper_v0_3 {
         // Convert PushNotificationConfig to TaskPushNotificationConfig if present
         TaskPushNotificationConfig taskPushConfig = null;
         if (v03.pushNotificationConfig() != null) {
-            // Wrap the push notification config with an empty taskId (will be set by the server)
-            TaskPushNotificationConfig_v0_3 v03TaskConfig =
-                new TaskPushNotificationConfig_v0_3(
-                    "",  // Empty taskId - will be populated by server
-                    v03.pushNotificationConfig()
-                );
-            taskPushConfig = TaskPushNotificationConfigMapper_v0_3.INSTANCE.toV10(v03TaskConfig);
+            taskPushConfig = TaskPushNotificationConfigMapper_v0_3.INSTANCE.toV10PushConfig(v03.pushNotificationConfig(), null);
         }
 
         // Convert blocking to returnImmediately (inverse semantics)
@@ -89,9 +82,7 @@ public interface MessageSendConfigurationMapper_v0_3 {
         // Extract PushNotificationConfig from TaskPushNotificationConfig if present
         PushNotificationConfig_v0_3 pushConfig = null;
         if (v10.taskPushNotificationConfig() != null) {
-            TaskPushNotificationConfig_v0_3 v03TaskConfig =
-                TaskPushNotificationConfigMapper_v0_3.INSTANCE.fromV10(v10.taskPushNotificationConfig());
-            pushConfig = v03TaskConfig.pushNotificationConfig();
+            pushConfig = TaskPushNotificationConfigMapper_v0_3.INSTANCE.fromV10PushConfig(v10.taskPushNotificationConfig());
         }
 
         // Convert returnImmediately to blocking (inverse semantics)
