@@ -18,12 +18,4 @@ public final class HttpTransportSecurity {
                 endpoint.tenant(), endpoint.protocolVersion());
     }
 
-    /** Validates and canonicalizes a REST interface endpoint for transport and credential use.
-     * @param endpoint configured interface
-     * @return interface with the canonical endpoint
-     */
-    public static AgentInterface normalizeRestEndpoint(AgentInterface endpoint) {
-        return new AgentInterface(endpoint.protocolBinding(), HttpEndpoint.normalizeRest(endpoint.url()),
-                endpoint.tenant(), endpoint.protocolVersion());
-    }
 }

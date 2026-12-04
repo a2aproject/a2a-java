@@ -20,6 +20,8 @@ import org.jspecify.annotations.Nullable;
 /**
  * An interceptor that automatically adds authentication details to requests
  * based on the agent's security schemes and the credentials available.
+ * Subclasses that customize interception should override {@code intercept}, which receives
+ * the tenant selected by the built-in transports.
  */
 public class AuthInterceptor extends ClientCallInterceptor {
 
@@ -52,7 +54,7 @@ public class AuthInterceptor extends ClientCallInterceptor {
 
     @Override
     public PayloadAndHeaders intercept(String methodName, Object payload, Map<String, String> headers,
-                                       @Nullable AgentCard agentCard, @Nullable ClientCallContext clientCallContext) {
+            @Nullable AgentCard agentCard, @Nullable ClientCallContext clientCallContext, @Nullable String tenant) {
         Map<String, String> updatedHeaders = new HashMap<>(headers == null ? new HashMap<>() : headers);
         if (agentCard == null || agentCard.securityRequirements()== null || agentCard.securitySchemes() == null) {
             return new PayloadAndHeaders(payload, updatedHeaders);
@@ -62,7 +64,7 @@ public class AuthInterceptor extends ClientCallInterceptor {
                 continue;
             }
             for (String securitySchemeName : requirement.schemes().keySet()) {
-                String credential = credentialService.getCredential(securitySchemeName, clientCallContext);
+                String credential = credentialService.getCredential(securitySchemeName, tenant, clientCallContext);
                 if (credential != null && agentCard.securitySchemes().containsKey(securitySchemeName)) {
                     SecurityScheme securityScheme = agentCard.securitySchemes().get(securitySchemeName);
                     if (securityScheme == null) {
