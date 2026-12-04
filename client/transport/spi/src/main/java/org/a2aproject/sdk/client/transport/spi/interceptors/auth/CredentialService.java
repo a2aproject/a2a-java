@@ -16,4 +16,18 @@ public interface CredentialService {
      * @return the credential or {@code null} if the credential could not be retrieved
      */
     @Nullable String getCredential(String securitySchemeName, @Nullable ClientCallContext clientCallContext);
+
+    /**
+     * Retrieves a credential for the routed tenant. Implementations can override this method
+     * for tenant-specific credentials; the default delegates to the original lookup.
+     *
+     * @param securitySchemeName the name of the security scheme
+     * @param tenant the selected tenant, or null for an unscoped request
+     * @param clientCallContext the call context, which may be null
+     * @return the credential, or null if unavailable
+     */
+    default @Nullable String getCredential(String securitySchemeName, @Nullable String tenant,
+            @Nullable ClientCallContext clientCallContext) {
+        return getCredential(securitySchemeName, clientCallContext);
+    }
 }

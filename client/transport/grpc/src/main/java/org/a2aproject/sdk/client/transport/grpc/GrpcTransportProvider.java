@@ -13,12 +13,15 @@ import io.grpc.Channel;
 public class GrpcTransportProvider implements ClientTransportProvider<GrpcTransport, GrpcTransportConfig> {
 
     @Override
-    public GrpcTransport create(GrpcTransportConfig grpcTransportConfig, AgentCard agentCard, AgentInterface agentInterface) throws A2AClientException {
-        // not making use of the interceptors for gRPC for now
+    public boolean supportsTenantRouting() {
+        return true;
+    }
 
+    @Override
+    public GrpcTransport create(GrpcTransportConfig grpcTransportConfig, AgentCard agentCard, AgentInterface agentInterface) throws A2AClientException {
         Channel channel = grpcTransportConfig.getChannelFactory().apply(agentInterface.url());
         if (channel != null) {
-            return new GrpcTransport(channel, agentCard, agentInterface.tenant(), grpcTransportConfig.getInterceptors());
+            return new GrpcTransport(channel, agentCard, agentInterface.tenant(), grpcTransportConfig.getInterceptors(), agentInterface.url());
         }
 
         throw new A2AClientException("Missing required GrpcTransportConfig");

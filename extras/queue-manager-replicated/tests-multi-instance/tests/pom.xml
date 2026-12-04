@@ -15,6 +15,11 @@
     <name>Java A2A Extras: Replicated Queue Manager Tests - Multi Instance Tests</name>
 
     <dependencies>
+        <dependency>
+            <groupId>org.a2aproject.sdk</groupId>
+            <artifactId>a2a-java-sdk-client-transport-jsonrpc</artifactId>
+            <scope>test</scope>
+        </dependency>
         <!-- A2A Client for testing -->
         <dependency>
             <groupId>org.a2aproject.sdk</groupId>

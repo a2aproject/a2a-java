@@ -10,12 +10,17 @@ import org.a2aproject.sdk.client.transport.grpc.GrpcTransportConfigBuilder;
 import org.a2aproject.sdk.client.transport.jsonrpc.JSONRPCTransport;
 import org.a2aproject.sdk.client.transport.jsonrpc.JSONRPCTransportConfig;
 import org.a2aproject.sdk.client.transport.jsonrpc.JSONRPCTransportConfigBuilder;
+import org.a2aproject.sdk.client.transport.spi.ClientTransportConfig;
+import org.a2aproject.sdk.client.transport.spi.ClientTransportProvider;
+import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallContext;
+import org.a2aproject.sdk.client.transport.spi.interceptors.ClientRoutingInterceptor;
 import org.a2aproject.sdk.spec.A2AClientException;
 import org.a2aproject.sdk.spec.AgentCapabilities;
 import org.a2aproject.sdk.spec.AgentCard;
 import org.a2aproject.sdk.spec.AgentInterface;
 import org.a2aproject.sdk.spec.AgentSkill;
 import org.a2aproject.sdk.spec.TransportProtocol;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -76,6 +81,77 @@ public class ClientBuilderTest {
                         .build());
 
         Assertions.assertTrue(exception.getMessage() != null && exception.getMessage().startsWith("Missing required TransportConfig for"));
+    }
+
+    @Test
+    void rejectsRoutingInterceptorBeforeCreatingUnsupportedTransport() throws Exception {
+        UnsupportedRoutingProvider.created = false;
+        AgentCard unsupportedCard = buildCard(List.of(new AgentInterface("test-unsupported-routing", "http://localhost:9999")));
+        UnsupportedRoutingConfig config = new UnsupportedRoutingConfig();
+        config.setInterceptors(List.of(new ClientRoutingInterceptor() {
+            @Override
+            public @Nullable String routeTenant(@Nullable String destination, String method, @Nullable String tenant,
+                    @Nullable AgentCard agent, @Nullable ClientCallContext context) {
+                throw new AssertionError("Routing must not run on an unsupported transport");
+            }
+        }));
+
+        A2AClientException exception = Assertions.assertThrows(A2AClientException.class,
+                () -> Client.builder(unsupportedCard).withTransport(UnsupportedRoutingTransport.class, config).build());
+        Assertions.assertEquals("The selected transport does not support tenant routing", exception.getMessage());
+        Assertions.assertFalse(UnsupportedRoutingProvider.created);
+
+        config.setInterceptors(List.of());
+        try (Client client = Client.builder(unsupportedCard).withTransport(UnsupportedRoutingTransport.class, config).build()) {
+            Assertions.assertNotNull(client);
+            Assertions.assertTrue(UnsupportedRoutingProvider.created);
+        }
+    }
+
+    @Test
+    void acceptsRoutingInterceptorOnSupportedTransport() throws Exception {
+        ClientRoutingInterceptor router = new ClientRoutingInterceptor() {
+            @Override
+            public @Nullable String routeTenant(@Nullable String destination, String method, @Nullable String tenant,
+                    @Nullable AgentCard agent, @Nullable ClientCallContext context) {
+                return tenant;
+            }
+        };
+        try (Client client = Client.builder(card)
+                .withTransport(JSONRPCTransport.class, new JSONRPCTransportConfigBuilder().addInterceptor(router))
+                .build()) {
+            Assertions.assertNotNull(client);
+        }
+    }
+
+    public static final class UnsupportedRoutingTransport extends JSONRPCTransport {
+        public UnsupportedRoutingTransport() {
+            super("http://localhost:9999");
+        }
+    }
+
+    public static final class UnsupportedRoutingConfig extends ClientTransportConfig<UnsupportedRoutingTransport> {
+    }
+
+    public static final class UnsupportedRoutingProvider
+            implements ClientTransportProvider<UnsupportedRoutingTransport, UnsupportedRoutingConfig> {
+        private static boolean created;
+
+        @Override
+        public UnsupportedRoutingTransport create(UnsupportedRoutingConfig config, AgentCard agent, AgentInterface endpoint) {
+            created = true;
+            return new UnsupportedRoutingTransport();
+        }
+
+        @Override
+        public String getTransportProtocol() {
+            return "test-unsupported-routing";
+        }
+
+        @Override
+        public Class<UnsupportedRoutingTransport> getTransportProtocolClass() {
+            return UnsupportedRoutingTransport.class;
+        }
     }
 
     @Test
