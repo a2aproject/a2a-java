@@ -1,6 +1,5 @@
 package org.a2aproject.sdk.spec;
 
-import org.a2aproject.sdk.util.Assert;
 import org.a2aproject.sdk.spec.util.Utils;
 import org.jspecify.annotations.Nullable;
 
@@ -24,7 +23,7 @@ public record TaskIdParams(String id, @Nullable String tenant) {
      * @param tenant the tenant identifier
      */
     public TaskIdParams  {
-        Assert.checkNotNullParam("id", id);
+        ResourceIdValidation.check("taskId", id);
         Utils.validateTenant(tenant);
     }
 
@@ -90,7 +89,7 @@ public record TaskIdParams(String id, @Nullable String tenant) {
          */
         public TaskIdParams build() {
             return new TaskIdParams(
-                Assert.checkNotNullParam("id", id),
+                ResourceIdValidation.check("taskId", id),
                 tenant
             );
         }

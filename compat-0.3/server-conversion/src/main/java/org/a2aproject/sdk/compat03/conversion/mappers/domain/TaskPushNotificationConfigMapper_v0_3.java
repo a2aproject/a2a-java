@@ -5,6 +5,7 @@ import org.a2aproject.sdk.compat03.conversion.mappers.config.A03ToV10MapperConfi
 import org.a2aproject.sdk.compat03.spec.PushNotificationConfig_v0_3;
 import org.a2aproject.sdk.compat03.spec.TaskPushNotificationConfig_v0_3;
 import org.a2aproject.sdk.spec.TaskPushNotificationConfig;
+import org.jspecify.annotations.Nullable;
 import org.mapstruct.Mapper;
 
 /**
@@ -44,14 +45,17 @@ public interface TaskPushNotificationConfigMapper_v0_3 {
             return null;
         }
 
-        PushNotificationConfig_v0_3 pushConfig = v03.pushNotificationConfig();
+        return toV10PushConfig(v03.pushNotificationConfig(), v03.taskId());
+    }
 
+    /** Converts a push configuration, including those for a task not yet created. */
+    default TaskPushNotificationConfig toV10PushConfig(PushNotificationConfig_v0_3 pushConfig, @Nullable String taskId) {
         // v0.3 id can be null; v1.0 requires non-null id but stores use empty string to auto-assign
         String id = pushConfig.id() != null ? pushConfig.id() : "";
 
         return new TaskPushNotificationConfig(
             id,
-            v03.taskId(),
+            taskId,
             pushConfig.url(),
             pushConfig.token(),
             AuthenticationInfoMapper_v0_3.INSTANCE.toV10FromPushNotification(pushConfig.authentication()),
@@ -73,17 +77,16 @@ public interface TaskPushNotificationConfigMapper_v0_3 {
             return null;
         }
 
-        PushNotificationConfig_v0_3 pushConfig =
-            new PushNotificationConfig_v0_3(
+        return new TaskPushNotificationConfig_v0_3(v10.taskId(), fromV10PushConfig(v10));
+    }
+
+    /** Extracts the v0.3 push configuration without requiring a task ID. */
+    default PushNotificationConfig_v0_3 fromV10PushConfig(TaskPushNotificationConfig v10) {
+        return new PushNotificationConfig_v0_3(
                 v10.url(),
                 v10.token(),
                 AuthenticationInfoMapper_v0_3.INSTANCE.fromV10ToPushNotification(v10.authentication()),
                 v10.id()
             );
-
-        return new TaskPushNotificationConfig_v0_3(
-            v10.taskId(),
-            pushConfig
-        );
     }
 }

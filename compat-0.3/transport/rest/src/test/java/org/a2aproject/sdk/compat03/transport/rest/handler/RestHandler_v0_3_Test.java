@@ -460,6 +460,7 @@ public class RestHandler_v0_3_Test extends AbstractA2ARequestHandlerTest_v0_3 {
                 pushConfigBody("\"parent\":\"tasks/task\",\"configId\":\"chosen\",",
                         "tasks/task/pushNotificationConfigs/chosen"),
                 pushConfigBody("\"configId\":\"chosen\",", ""),
+                pushConfigBody("\"configId\":\"  \",", "tasks/task/pushNotificationConfigs/chosen"),
                 pushConfigBody("", "tasks/task/pushNotificationConfigs/chosen")}) {
             RequestHandler backend = mock(RequestHandler.class);
             when(backend.onCreateTaskPushNotificationConfig(any(), any())).thenThrow(new InternalError("delegated"));

@@ -1,6 +1,5 @@
 package org.a2aproject.sdk.spec;
 
-import org.a2aproject.sdk.util.Assert;
 import org.a2aproject.sdk.spec.util.Utils;
 import org.jspecify.annotations.Nullable;
 
@@ -29,7 +28,7 @@ public record ListTaskPushNotificationConfigsParams(String id, int pageSize, Str
      * @throws IllegalArgumentException if id or tenant is null
      */
     public ListTaskPushNotificationConfigsParams {
-        Assert.checkNotNullParam("id", id);
+        ResourceIdValidation.check("taskId", id);
         Utils.validateTenant(tenant);
     }
 
@@ -130,7 +129,7 @@ public record ListTaskPushNotificationConfigsParams(String id, int pageSize, Str
          */
         public ListTaskPushNotificationConfigsParams build() {
             return new ListTaskPushNotificationConfigsParams(
-                Assert.checkNotNullParam("id", id),
+                ResourceIdValidation.check("taskId", id),
                 pageSize != null ? pageSize : 0,
                 pageToken != null ? pageToken : "",
                 tenant

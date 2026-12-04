@@ -30,14 +30,31 @@ public final class Assert {
     public static <T> @NotNull T checkNotNullParam(String name, @Nullable T value) throws IllegalArgumentException {
         checkNotNullParamChecked("name", name);
         if (value == null) {
-            throw new IllegalArgumentException("Parameter '" + name + "' may not be null");
+            throw new IllegalArgumentException("Parameter '%s' may not be null".formatted(name));
+        }
+        return value;
+    }
+
+    /**
+     * Validates an identifier usable as a single resource path segment across transports.
+     *
+     * @param name name of the identifier being checked
+     * @param value identifier to validate
+     * @return the validated identifier
+     * @throws IllegalArgumentException if the identifier is empty or ambiguous
+     */
+    public static String checkResourceId(String name, @Nullable String value) {
+        if (value == null || value.isEmpty() || value.equals(".") || value.equals("..")
+                || value.indexOf('/') >= 0 || value.indexOf('\\') >= 0
+                || value.indexOf('?') >= 0 || value.indexOf('#') >= 0) {
+            throw new IllegalArgumentException("Invalid identifier for '%s'".formatted(name));
         }
         return value;
     }
 
     private static <T> void checkNotNullParamChecked(final String name, final @Nullable T value) {
         if (value == null) {
-            throw new IllegalArgumentException("Parameter '" + name + "' may not be null");
+            throw new IllegalArgumentException("Parameter '%s' may not be null".formatted(name));
         }
     }
 

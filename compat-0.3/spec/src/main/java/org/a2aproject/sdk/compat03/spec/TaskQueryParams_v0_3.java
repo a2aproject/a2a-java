@@ -1,6 +1,5 @@
 package org.a2aproject.sdk.compat03.spec;
 
-import org.a2aproject.sdk.util.Assert;
 import java.util.Map;
 import org.jspecify.annotations.Nullable;
 
@@ -14,7 +13,7 @@ import org.jspecify.annotations.Nullable;
 public record TaskQueryParams_v0_3(String id, int historyLength, @Nullable Map<String, Object> metadata) {
 
     public TaskQueryParams_v0_3 {
-        Assert.checkNotNullParam("id", id);
+        ResourceIdValidation_v0_3.check("taskId", id);
         if (historyLength < 0) {
             throw new IllegalArgumentException("Invalid history length");
         }

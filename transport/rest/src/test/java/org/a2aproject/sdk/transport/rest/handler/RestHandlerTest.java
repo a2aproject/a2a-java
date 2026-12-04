@@ -1833,6 +1833,14 @@ public class RestHandlerTest extends AbstractA2ARequestHandlerTest {
         }
     }
 
+    @Test
+    public void testInvalidResourceIdsMapToInvalidParams() {
+        validationFixture(0);
+        assertRawInputError(validationRestHandler.getTask(validationContext, "", "..", null), "Invalid identifier for 'taskId'");
+        assertRawInputError(validationRestHandler.cancelTask(validationContext, "", "{}", ".."), "Invalid identifier for 'taskId'");
+        assertRawInputError(validationRestHandler.deleteTaskPushNotificationConfiguration(validationContext, "", "task", ".."), "Invalid identifier for 'configId'");
+    }
+
     @ParameterizedTest
     @NullAndEmptySource
     @ValueSource(strings = " ")

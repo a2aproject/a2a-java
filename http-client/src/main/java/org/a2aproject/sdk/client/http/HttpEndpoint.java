@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Objects;
 
+import org.a2aproject.sdk.util.Assert;
 import org.jspecify.annotations.Nullable;
 
 /** Validation and canonicalization of HTTP endpoint identities used for credentials. */
@@ -19,8 +20,8 @@ public final class HttpEndpoint {
      * @return UTF-8 encoded path segment
      * @throws IllegalArgumentException if the identifier is empty or ambiguous
      */
-    public static String pathSegment(@Nullable String value) {
-        checkPathSegment(value);
+    public static String pathSegment(String name, @Nullable String value) {
+        Assert.checkResourceId(name, value);
         String identifier = Objects.requireNonNull(value);
         StringBuilder encoded = new StringBuilder();
         for (byte octet : identifier.getBytes(StandardCharsets.UTF_8)) {
@@ -37,22 +38,6 @@ public final class HttpEndpoint {
             }
         }
         return encoded.toString();
-    }
-
-    /**
-     * Validates an identifier without encoding it.
-     *
-     * @param value identifier to validate
-     * @throws IllegalArgumentException if the identifier is empty or ambiguous
-     */
-    public static void checkPathSegment(@Nullable String value) {
-        if (value == null || value.isEmpty() || value.equals(".") || value.equals("..")) {
-            throw new IllegalArgumentException("Invalid path identifier");
-        }
-        if (value.indexOf('/') >= 0 || value.indexOf('\\') >= 0
-                || value.indexOf('?') >= 0 || value.indexOf('#') >= 0) {
-            throw new IllegalArgumentException("Invalid path identifier");
-        }
     }
 
     /**

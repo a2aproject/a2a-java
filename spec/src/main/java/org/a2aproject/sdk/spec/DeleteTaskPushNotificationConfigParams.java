@@ -2,7 +2,6 @@ package org.a2aproject.sdk.spec;
 
 
 
-import org.a2aproject.sdk.util.Assert;
 import org.a2aproject.sdk.spec.util.Utils;
 import org.jspecify.annotations.Nullable;
 
@@ -28,8 +27,8 @@ public record DeleteTaskPushNotificationConfigParams(String taskId, String id, @
      * @throws IllegalArgumentException if taskId or id is null
      */
     public DeleteTaskPushNotificationConfigParams {
-        Assert.checkNotNullParam("taskId", taskId);
-        Assert.checkNotNullParam("id", id);
+        ResourceIdValidation.check("taskId", taskId);
+        ResourceIdValidation.check("configId", id);
         Utils.validateTenant(tenant);
     }
 
@@ -110,8 +109,8 @@ public record DeleteTaskPushNotificationConfigParams(String taskId, String id, @
          */
         public DeleteTaskPushNotificationConfigParams build() {
             return new DeleteTaskPushNotificationConfigParams(
-                    Assert.checkNotNullParam("taskId", taskId),
-                    Assert.checkNotNullParam("id", id),
+                    ResourceIdValidation.check("taskId", taskId),
+                    ResourceIdValidation.check("configId", id),
                     tenant);
         }
     }

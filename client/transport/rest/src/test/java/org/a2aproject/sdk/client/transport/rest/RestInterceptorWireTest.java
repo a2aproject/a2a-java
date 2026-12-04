@@ -10,6 +10,7 @@ import static org.a2aproject.sdk.client.transport.rest.JsonRestMessages.SEND_MES
 import static org.a2aproject.sdk.client.transport.rest.JsonRestMessages.SET_TASK_PUSH_NOTIFICATION_CONFIG_TEST_RESPONSE;
 import static org.a2aproject.sdk.client.transport.rest.JsonRestMessages.TASK_RESUBSCRIPTION_REQUEST_TEST_RESPONSE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.google.protobuf.Message;
@@ -18,6 +19,7 @@ import com.sun.net.httpserver.HttpServer;
 import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallContext;
 import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallInterceptor;
 import org.a2aproject.sdk.client.transport.spi.interceptors.PayloadAndHeaders;
+import org.a2aproject.sdk.spec.A2AClientException;
 import org.a2aproject.sdk.spec.AgentCapabilities;
 import org.a2aproject.sdk.spec.AgentCard;
 import org.a2aproject.sdk.spec.AgentInterface;
@@ -25,6 +27,7 @@ import org.a2aproject.sdk.spec.CancelTaskParams;
 import org.a2aproject.sdk.spec.DeleteTaskPushNotificationConfigParams;
 import org.a2aproject.sdk.spec.GetExtendedAgentCardParams;
 import org.a2aproject.sdk.spec.GetTaskPushNotificationConfigParams;
+import org.a2aproject.sdk.spec.InvalidParamsError;
 import org.a2aproject.sdk.spec.ListTaskPushNotificationConfigsParams;
 import org.a2aproject.sdk.spec.ListTasksParams;
 import org.a2aproject.sdk.spec.MessageSendParams;
@@ -42,6 +45,32 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 class RestInterceptorWireTest {
+    @Test
+    void invalidEffectiveResourceIdsAreClientInvalidParamsErrors() {
+        var iface = new AgentInterface("HTTP+JSON", "http://localhost:1", "defaulttenant");
+        var card = AgentCard.builder().name("test").description("test").version("1.0")
+                .supportedInterfaces(List.of(iface)).capabilities(AgentCapabilities.builder().build())
+                .defaultInputModes(List.of("text")).defaultOutputModes(List.of("text")).skills(List.of()).build();
+        try (var client = new RestTransport(null, card, iface, null)) {
+            var request = TaskPushNotificationConfig.builder().url("https://example.com").build();
+            var error = assertThrows(A2AClientException.class,
+                    () -> client.createTaskPushNotificationConfiguration(request, null));
+            assertInstanceOf(InvalidParamsError.class, error.getCause());
+        }
+        ClientCallInterceptor interceptor = new ClientCallInterceptor() {
+            @Override
+            public PayloadAndHeaders intercept(String method, Object payload, Map<String, String> headers,
+                    AgentCard agent, ClientCallContext context) {
+                ((org.a2aproject.sdk.grpc.GetTaskRequest.Builder) payload).setId("..");
+                return new PayloadAndHeaders(payload, headers);
+            }
+        };
+        try (var client = new RestTransport(null, card, iface, List.of(interceptor))) {
+            var error = assertThrows(A2AClientException.class, () -> client.getTask(new TaskQueryParams("valid"), null));
+            assertInstanceOf(InvalidParamsError.class, error.getCause());
+        }
+    }
+
     @Test
     void mutableAndImmutableReplacementsDriveAllResourcePaths() throws Exception {
         for (boolean immutable : List.of(false, true)) {
@@ -243,6 +272,9 @@ class RestInterceptorWireTest {
                 assertEquals(
                         "POST /defaulttenant/tasks/changed/pushNotificationConfigs",
                         queue.poll(5, TimeUnit.SECONDS));
+                c.createTaskPushNotificationConfiguration(
+                        TaskPushNotificationConfig.builder().url("https://example.com").build(), null);
+                assertEquals("POST /defaulttenant/tasks/changed/pushNotificationConfigs", queue.poll(5, TimeUnit.SECONDS));
                 ClientCallInterceptor clear =
                         new ClientCallInterceptor() {
                             @Override
@@ -258,14 +290,16 @@ class RestInterceptorWireTest {
                                 if (payload
                                         instanceof
                                         org.a2aproject.sdk.grpc.ListTasksRequest.Builder b)
-                                    b.clearHistoryLength().clearIncludeArtifacts();
+                                    b.clearContextId().clearStatus().clearPageToken()
+                                            .clearHistoryLength().clearIncludeArtifacts();
                                 return new PayloadAndHeaders(payload, headers);
                             }
                         };
                 var cleared = new RestTransport(null, card, iface, List.of(clear));
                 cleared.getTask(new TaskQueryParams("orig", 5), null);
                 assertEquals("GET /defaulttenant/tasks/orig", queue.poll(5, TimeUnit.SECONDS));
-                var list = new ListTasksParams(null, null, null, null, 5, null, true, null);
+                var list = new ListTasksParams("original", org.a2aproject.sdk.spec.TaskState.TASK_STATE_WORKING,
+                        null, "cursor", 5, null, true, null);
                 cleared.listTasks(list, null);
                 assertEquals("GET /defaulttenant/tasks", queue.poll(5, TimeUnit.SECONDS));
                 var plain = new RestTransport(null, card, iface, null);
@@ -280,9 +314,9 @@ class RestInterceptorWireTest {
                                 null,
                                 null);
                 plain.listTasks(explicitDefaults, null);
-                assertEquals(
-                        "GET /defaulttenant/tasks?contextId=&status=TASK_STATE_UNSPECIFIED&pageToken=",
-                        queue.poll(5, TimeUnit.SECONDS));
+                assertEquals("GET /defaulttenant/tasks?contextId=&status=TASK_STATE_UNSPECIFIED", queue.poll(5, TimeUnit.SECONDS));
+                cleared.listTasks(explicitDefaults, null);
+                assertEquals("GET /defaulttenant/tasks?contextId=&status=TASK_STATE_UNSPECIFIED", queue.poll(5, TimeUnit.SECONDS));
                 ClientCallInterceptor nullPayload =
                         new ClientCallInterceptor() {
                             @Override

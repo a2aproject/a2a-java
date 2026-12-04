@@ -40,21 +40,21 @@ class HttpEndpointTest {
     @ParameterizedTest
     @ValueSource(strings = {"job@east", "a!$&'()*+,=b", "task-1"})
     void acceptsSafePathIdentifiers(String value) {
-        assertEquals(value, HttpEndpoint.pathSegment(value));
+        assertEquals(value, HttpEndpoint.pathSegment("taskId", value));
     }
 
     @Test
     void encodesPathIdentifiers() {
-        assertEquals("urn%3Auuid%3Aabc", HttpEndpoint.pathSegment("urn:uuid:abc"));
-        assertEquals("a%3Bb", HttpEndpoint.pathSegment("a;b"));
-        assertEquals("caf%C3%A9%25", HttpEndpoint.pathSegment("café%"));
-        assertEquals("%252e%252E", HttpEndpoint.pathSegment("%2e%2E"));
+        assertEquals("urn%3Auuid%3Aabc", HttpEndpoint.pathSegment("taskId", "urn:uuid:abc"));
+        assertEquals("a%3Bb", HttpEndpoint.pathSegment("taskId", "a;b"));
+        assertEquals("caf%C3%A9%25", HttpEndpoint.pathSegment("taskId", "café%"));
+        assertEquals("%252e%252E", HttpEndpoint.pathSegment("taskId", "%2e%2E"));
     }
 
     @ParameterizedTest
     @ValueSource(strings = {".", "..", "a/b", "a\\b", "a?b", "a#b"})
     void rejectsUnsafePathIdentifiers(String value) {
-        assertThrows(IllegalArgumentException.class, () -> HttpEndpoint.pathSegment(value));
+        assertThrows(IllegalArgumentException.class, () -> HttpEndpoint.pathSegment("taskId", value));
     }
 
     @ParameterizedTest
