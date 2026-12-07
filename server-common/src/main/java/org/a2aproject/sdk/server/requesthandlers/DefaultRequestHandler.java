@@ -1,5 +1,6 @@
 package org.a2aproject.sdk.server.requesthandlers;
 
+import java.time.OffsetDateTime;
 import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.a2aproject.sdk.server.util.async.AsyncUtils.convertingProcessor;
 import static org.a2aproject.sdk.server.util.async.AsyncUtils.createTubeConfig;
@@ -63,6 +64,7 @@ import org.a2aproject.sdk.spec.EventKind;
 import org.a2aproject.sdk.spec.GetTaskPushNotificationConfigParams;
 import org.a2aproject.sdk.spec.InternalError;
 import org.a2aproject.sdk.spec.InvalidParamsError;
+import org.a2aproject.sdk.spec.InvalidRequestError;
 import org.a2aproject.sdk.spec.ListTaskPushNotificationConfigsParams;
 import org.a2aproject.sdk.spec.ListTaskPushNotificationConfigsResult;
 import org.a2aproject.sdk.spec.ListTasksParams;
@@ -304,6 +306,14 @@ public class DefaultRequestHandler implements RequestHandler {
      * have ever been canceled, in the same way the in-memory task store is unbounded.
      */
     private final ConcurrentMap<String, Object> cancelLocks = new ConcurrentHashMap<>();
+
+    /**
+     * Per task, the latest INPUT_REQUIRED status (identified by its timestamp, which updateWithMessage keeps)
+     * that a message has been admitted to answer. Each input request is answered once: a message read against a
+     * request that is not newer than the last answered one is refused, even when it read the task before the
+     * other answer's turn. Messages to tasks in any other non-final state (refinements) are not affected.
+     */
+    private final ConcurrentMap<String, OffsetDateTime> answeredInputs = new ConcurrentHashMap<>();
 
 
     private Executor executor;
@@ -1659,6 +1669,20 @@ public class DefaultRequestHandler implements RequestHandler {
             throw new InvalidParamsError("Client message role must be ROLE_USER");
         }
         Task task = authorizeTaskAccess(params, context);
+        if (task != null && task.status().state() == TaskState.TASK_STATE_INPUT_REQUIRED) {
+            OffsetDateTime asked = task.status().timestamp();
+            boolean[] first = {false};
+            answeredInputs.compute(task.id(), (id, answered) -> {
+                if (answered != null && !asked.isAfter(answered)) {
+                    return answered;
+                }
+                first[0] = true;
+                return asked;
+            });
+            if (!first[0]) {
+                throw new InvalidRequestError("The input requested by task " + task.id() + " has already been answered");
+            }
+        }
         MessageSendParams requestParams = task == null ? params : normalizeRequestParamsForTask(params, task);
 
         RequestContext requestContext = requestContextBuilder.get()
