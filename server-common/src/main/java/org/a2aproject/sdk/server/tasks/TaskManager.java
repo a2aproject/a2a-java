@@ -147,10 +147,13 @@ public class TaskManager {
         if (nonNullTaskId == null) {
             throw new IllegalStateException("taskId should not be null after checkIdsAndUpdateIfNecessary");
         }
-        // A task in a final state is immutable: refuse an artifact for it (for example from an agent that is
-        // still running after its task was canceled), as validateStateTransition refuses a status change.
+        // A task in a final state is immutable: refuse an artifact produced for it on this node (for example by
+        // an agent that is still running after its task was canceled), as validateStateTransition refuses a
+        // status change. A replicated artifact is exempt: the node that produced it stored it before replicating
+        // it, so it passed this check there, and with a shared TaskStore it can arrive here after that node
+        // stored the final state.
         TaskState currentState = task.status() != null ? task.status().state() : null;
-        if (currentState != null && currentState.isFinal()) {
+        if (!isReplicated && currentState != null && currentState.isFinal()) {
             throw new A2AServerException(
                     "Task " + nonNullTaskId + " is already in terminal state " + currentState
                             + " and cannot accept an artifact update",
