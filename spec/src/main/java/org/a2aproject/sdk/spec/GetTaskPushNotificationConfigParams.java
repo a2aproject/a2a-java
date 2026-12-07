@@ -32,7 +32,7 @@ public record GetTaskPushNotificationConfigParams(String taskId, @Nullable Strin
         if (id != null && !id.isEmpty()) {
             ResourceIdValidation.check("configId", id);
         }
-        Utils.validateTenant(tenant);
+        Utils.canonicalizeTenant(tenant);
     }
 
     /**

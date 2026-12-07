@@ -20,6 +20,7 @@ import org.a2aproject.sdk.spec.OAuthFlows;
 import org.a2aproject.sdk.spec.OpenIdConnectSecurityScheme;
 import org.a2aproject.sdk.spec.SecurityRequirement;
 import org.a2aproject.sdk.spec.SecurityScheme;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -45,7 +46,7 @@ public class AuthInterceptorTest {
 
         @Override
         public PayloadAndHeaders intercept(String methodName, Object payload, Map<String, String> headers,
-                                           AgentCard agentCard, ClientCallContext clientCallContext) {
+                                           AgentCard agentCard, ClientCallContext clientCallContext, @Nullable String tenant) {
             Map<String, String> updatedHeaders = new HashMap<>(headers);
             updatedHeaders.put(headerName, headerValue);
             return new PayloadAndHeaders(payload, updatedHeaders);
@@ -172,7 +173,7 @@ public class AuthInterceptorTest {
                 requestPayload,
                 headers,
                 agentCard,
-                context
+                context, null
         );
 
         assertEquals(requestPayload, result.getPayload());
@@ -206,7 +207,7 @@ public class AuthInterceptorTest {
                 requestPayload,
                 headers,
                 agentCard,
-                context
+                context, null
         );
 
         assertEquals(requestPayload, result.getPayload());
@@ -240,7 +241,7 @@ public class AuthInterceptorTest {
                 requestPayload,
                 headers,
                 agentCard,
-                context
+                context, null
         );
 
         assertEquals(requestPayload, result.getPayload());
@@ -319,7 +320,7 @@ public class AuthInterceptorTest {
                 requestPayload,
                 headers,
                 agentCard,
-                context
+                context, null
         );
 
         assertEquals(requestPayload, result.getPayload());
@@ -336,7 +337,7 @@ public class AuthInterceptorTest {
                 requestPayload,
                 headers,
                 null, // no agent card
-                new ClientCallContext(Map.of(), Map.of())
+                new ClientCallContext(Map.of(), Map.of()), null
         );
 
         // should be unchanged
@@ -388,7 +389,7 @@ public class AuthInterceptorTest {
                 payload,
                 headers,
                 null,
-                null
+                null, null
         );
 
         assertEquals(payload, result.getPayload());
@@ -426,7 +427,7 @@ public class AuthInterceptorTest {
             requestPayload,
             headers,
             agentCard,
-            context
+            context, null
         );
 
         assertEquals(requestPayload, result.getPayload());
@@ -448,7 +449,7 @@ public class AuthInterceptorTest {
             requestPayload,
             headers,
             agentCard,
-            context
+            context, null
         );
 
         assertEquals(requestPayload, result.getPayload());
@@ -479,7 +480,7 @@ public class AuthInterceptorTest {
             requestPayload,
             headers,
             agentCard,
-            context
+            context, null
         );
 
         assertEquals(requestPayload, result.getPayload());

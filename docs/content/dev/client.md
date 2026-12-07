@@ -137,6 +137,25 @@ client.deleteTaskPushNotificationConfigurations(
 
 ### Client Interceptor Payloads
 
+**Migration:** `ClientCallInterceptor.intercept` now has a sixth parameter,
+`@Nullable String tenant`, containing the tenant selected for the call. Update
+custom interceptor implementations to accept it:
+
+```java
+@Override
+public PayloadAndHeaders intercept(String methodName, Object payload,
+        Map<String, String> headers, @Nullable AgentCard agentCard,
+        @Nullable ClientCallContext context, @Nullable String tenant) {
+    return new PayloadAndHeaders(payload, headers);
+}
+```
+
+The built-in REST, JSON-RPC, and gRPC transports initially pass a protobuf
+request builder. An earlier interceptor can return a built message, so an
+interceptor used in a chain may receive either form. To select a different
+tenant, implement `ClientRoutingInterceptor`; ordinary interceptors cannot
+change the selected tenant.
+
 Client call interceptors receive a non-null request payload and must return a
 `PayloadAndHeaders` with a non-null payload. The `PayloadAndHeaders` constructor
 throws `IllegalArgumentException` if the payload is null. Headers may still be
@@ -153,9 +172,8 @@ return new PayloadAndHeaders(payload, updatedHeaders);
 
 For REST extended-agent-card calls, interceptors previously received a null
 payload. They now receive a `GetExtendedAgentCardRequest.Builder` containing
-the tenant, or an empty tenant string when none was supplied. The REST URL uses
-the tenant from the request returned by the interceptor, including when it
-returns a replacement `GetExtendedAgentCardRequest`.
+the selected tenant, or an empty tenant string for an unscoped request. The
+REST URL uses the tenant selected during the routing phase.
 
 ### JSON-RPC with a Custom HTTP Client
 

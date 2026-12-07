@@ -22,9 +22,9 @@ public record TaskIdParams(String id, @Nullable String tenant) {
      * @param id the task identifier
      * @param tenant the tenant identifier
      */
-    public TaskIdParams  {
+    public TaskIdParams {
         ResourceIdValidation.check("taskId", id);
-        Utils.validateTenant(tenant);
+        Utils.canonicalizeTenant(tenant);
     }
 
     /**
@@ -79,7 +79,6 @@ public record TaskIdParams(String id, @Nullable String tenant) {
             this.tenant = tenant;
             return this;
         }
-
 
         /**
          * Builds the TaskIdParams.

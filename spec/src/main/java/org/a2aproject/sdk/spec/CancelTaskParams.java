@@ -28,7 +28,7 @@ public record CancelTaskParams(String id, @Nullable String tenant, Map<String, O
      */
     public CancelTaskParams {
         ResourceIdValidation.check("taskId", id);
-        Utils.validateTenant(tenant);
+        Utils.canonicalizeTenant(tenant);
         metadata = CollectionCopies.unmodifiableShallowMap(metadata);
     }
 
