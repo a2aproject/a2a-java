@@ -1,5 +1,6 @@
 package org.a2aproject.sdk.extras.opentelemetry.it;
 
+import io.opentelemetry.api.trace.Span;
 import org.a2aproject.sdk.A2A;
 import org.a2aproject.sdk.server.agentexecution.AgentExecutor;
 import org.a2aproject.sdk.server.agentexecution.RequestContext;
@@ -17,6 +18,7 @@ public class SimpleAgentExecutor implements AgentExecutor {
 
     @Override
     public void execute(RequestContext context, AgentEmitter emitter) throws A2AError {
+        Span.current().setAttribute("app.task.type", "echo");
         // If task doesn't exist, create it
         if (context.getTask() == null) {
             emitter.submit();
