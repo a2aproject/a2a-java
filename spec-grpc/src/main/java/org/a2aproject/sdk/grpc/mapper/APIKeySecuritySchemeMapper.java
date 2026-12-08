@@ -13,7 +13,7 @@ public interface APIKeySecuritySchemeMapper {
 
     APIKeySecuritySchemeMapper INSTANCE = A2AMappers.getMapper(APIKeySecuritySchemeMapper.class);
 
-    // location enum is converted to string via ProtoMapperConfig.map(Location)
+    @Mapping(target = "location", expression = "java(domain.location().asString())")
     @Mapping(target = "description", source = "description", conditionExpression = "java(domain.description() != null)")
     org.a2aproject.sdk.grpc.APIKeySecurityScheme toProto(org.a2aproject.sdk.spec.APIKeySecurityScheme domain);
 
