@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -28,6 +29,7 @@ import org.a2aproject.sdk.server.auth.UnauthenticatedUser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -141,6 +143,31 @@ class SseResponseWriterTest {
         SseResponseWriter.writeSseStrings(Multi.createFrom().empty(), rc, context, null);
 
         verify(response, never()).end();
+    }
+
+    @Test
+    void beforeHeadersSent_runsOnceBeforeTheFirstWrite() {
+        Runnable beforeHeadersSent = mock(Runnable.class);
+
+        SseResponseWriter.writeSseStrings(
+                Multi.createFrom().items("data: first\n\n", "data: second\n\n"),
+                rc, context, null, beforeHeadersSent);
+
+        InOrder inOrder = inOrder(beforeHeadersSent, response);
+        inOrder.verify(beforeHeadersSent).run();
+        inOrder.verify(response, times(2)).write(any(Buffer.class));
+        verify(beforeHeadersSent).run();
+    }
+
+    @Test
+    void beforeHeadersSent_runsBeforeEndOnAnEmptyStream() {
+        Runnable beforeHeadersSent = mock(Runnable.class);
+
+        SseResponseWriter.writeSseStrings(Multi.createFrom().empty(), rc, context, null, beforeHeadersSent);
+
+        InOrder inOrder = inOrder(beforeHeadersSent, response);
+        inOrder.verify(beforeHeadersSent).run();
+        inOrder.verify(response).end();
     }
 
     // --- helpers ---

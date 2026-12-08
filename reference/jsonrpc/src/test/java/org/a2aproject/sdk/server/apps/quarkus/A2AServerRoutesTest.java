@@ -22,6 +22,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -36,14 +38,18 @@ import jakarta.enterprise.inject.Instance;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import io.smallrye.mutiny.Multi;
+import io.vertx.core.Future;
 import io.vertx.core.Handler;
 import io.vertx.core.MultiMap;
+import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpServerRequest;
 import io.vertx.core.http.HttpServerResponse;
 import io.vertx.ext.web.RequestBody;
 import io.vertx.ext.web.Route;
 import io.vertx.ext.web.Router;
 import io.vertx.ext.web.RoutingContext;
+import org.a2aproject.sdk.common.A2AHeaders;
 import org.a2aproject.sdk.jsonrpc.common.wrappers.CancelTaskRequest;
 import org.a2aproject.sdk.jsonrpc.common.wrappers.CancelTaskResponse;
 import org.a2aproject.sdk.jsonrpc.common.wrappers.CreateTaskPushNotificationConfigRequest;
@@ -86,6 +92,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 
 /**
  * Unit test for JSON-RPC A2AServerRoutes that verifies the method names are properly set
@@ -273,6 +280,102 @@ public class A2AServerRoutesTest {
         assertNotNull(capturedContext);
         assertEquals(GET_TASK_METHOD, capturedContext.getState().get(METHOD_NAME_KEY));
         verify(mockHttpResponse).putHeader(CONTENT_TYPE, APPLICATION_JSON);
+    }
+
+    @Test
+    public void testActivatedExtensions_ReturnedInResponseHeader() {
+        String jsonRpcRequest = """
+            {
+             "jsonrpc": "2.0",
+             "id": "cd4c76de-d54c-436c-8b9f-4c2703648d64",
+             "method": "GetTask",
+             "params": {
+              "id": "de38c76d-d54c-436c-8b9f-4c2703648d64"
+             }
+            }""";
+        when(mockRequestBody.asString()).thenReturn(jsonRpcRequest);
+        Task responseTask = Task.builder()
+                .id("de38c76d-d54c-436c-8b9f-4c2703648d64")
+                .contextId("context-1234")
+                .status(new TaskStatus(TaskState.TASK_STATE_SUBMITTED))
+                .build();
+        when(mockJsonRpcHandler.onGetTask(any(GetTaskRequest.class), any(ServerCallContext.class)))
+                .thenAnswer(invocation -> {
+                    ServerCallContext context = invocation.getArgument(1);
+                    context.activateExtension("https://example.com/ext/b");
+                    context.activateExtension("https://example.com/ext/a");
+                    return new GetTaskResponse("1", responseTask);
+                });
+
+        routes.invokeJSONRPCHandler(jsonRpcRequest, mockRoutingContext);
+
+        verify(mockHttpResponse).putHeader(A2AHeaders.A2A_EXTENSIONS, "https://example.com/ext/a,https://example.com/ext/b");
+    }
+
+    @Test
+    public void testNoActivatedExtensions_NoResponseHeader() {
+        String jsonRpcRequest = """
+            {
+             "jsonrpc": "2.0",
+             "id": "cd4c76de-d54c-436c-8b9f-4c2703648d64",
+             "method": "GetTask",
+             "params": {
+              "id": "de38c76d-d54c-436c-8b9f-4c2703648d64"
+             }
+            }""";
+        when(mockRequestBody.asString()).thenReturn(jsonRpcRequest);
+        Task responseTask = Task.builder()
+                .id("de38c76d-d54c-436c-8b9f-4c2703648d64")
+                .contextId("context-1234")
+                .status(new TaskStatus(TaskState.TASK_STATE_SUBMITTED))
+                .build();
+        when(mockJsonRpcHandler.onGetTask(any(GetTaskRequest.class), any(ServerCallContext.class)))
+                .thenReturn(new GetTaskResponse("1", responseTask));
+
+        routes.invokeJSONRPCHandler(jsonRpcRequest, mockRoutingContext);
+
+        verify(mockHttpResponse, never()).putHeader(eq(A2AHeaders.A2A_EXTENSIONS), anyString());
+    }
+
+    @Test
+    public void testActivatedExtensions_ReturnedInStreamingResponseHeader() {
+        String jsonRpcRequest = """
+            {
+             "jsonrpc": "2.0",
+             "id": "cd4c76de-d54c-436c-8b9f-4c2703648d64",
+             "method": "SendStreamingMessage",
+             "params": {
+              "message": {
+               "messageId": "message-1234",
+               "contextId": "context-1234",
+               "role": "ROLE_USER",
+               "parts": [
+                {
+                 "text": "tell me a joke"
+                }
+               ]
+              }
+             }
+            }""";
+        when(mockRequestBody.asString()).thenReturn(jsonRpcRequest);
+        when(mockHttpResponse.write(any(Buffer.class))).thenReturn(Future.succeededFuture());
+        Task responseTask = Task.builder()
+                .id("task-123")
+                .contextId("context-1234")
+                .status(new TaskStatus(TaskState.TASK_STATE_WORKING))
+                .build();
+        when(mockJsonRpcHandler.onMessageSendStream(any(SendStreamingMessageRequest.class), any(ServerCallContext.class)))
+                .thenAnswer(invocation -> {
+                    ServerCallContext context = invocation.getArgument(1);
+                    context.activateExtension("https://example.com/ext/a");
+                    return Multi.createFrom().item(new SendStreamingMessageResponse("1", responseTask));
+                });
+
+        routes.invokeJSONRPCHandler(jsonRpcRequest, mockRoutingContext);
+
+        InOrder inOrder = inOrder(mockHttpResponse);
+        inOrder.verify(mockHttpResponse).putHeader(A2AHeaders.A2A_EXTENSIONS, "https://example.com/ext/a");
+        inOrder.verify(mockHttpResponse).write(any(Buffer.class));
     }
 
     @Test
