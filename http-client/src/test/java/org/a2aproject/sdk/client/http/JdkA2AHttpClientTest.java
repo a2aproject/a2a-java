@@ -222,6 +222,87 @@ public class JdkA2AHttpClientTest {
     }
 
     @Test
+    public void testSameOriginPostRedirectDoesNotUseSuppliedCookieHandler() throws Exception {
+        server = ClientAndServer.startClientAndServer(0);
+        int port = server.getLocalPort();
+        server.when(request().withMethod("POST").withPath("/redirect"))
+                .respond(response()
+                        .withStatusCode(307)
+                        .withHeader("Location", "http://localhost:" + port + "/target"));
+        server.when(request().withMethod("POST").withPath("/target"))
+                .respond(response().withStatusCode(200).withBody("redirected"));
+
+        CookieManager cookieManager = new CookieManager();
+        cookieManager.put(
+                URI.create("http://localhost:" + port + "/redirect"),
+                Map.of("Set-Cookie", List.of("session=secret; Path=/")));
+        HttpClient suppliedClient = HttpClient.newBuilder()
+                .cookieHandler(cookieManager)
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .build();
+
+        A2AHttpResponse result = new JdkA2AHttpClient(suppliedClient).createPost()
+                .url("http://localhost:" + port + "/redirect")
+                .body("{}")
+                .followRedirects(true)
+                .post();
+
+        assertEquals(200, result.status());
+        org.mockserver.model.HttpRequest[] original = server.retrieveRecordedRequests(
+                request().withMethod("POST").withPath("/redirect"));
+        assertEquals(1, original.length);
+        assertEquals("session=secret", original[0].getFirstHeader("Cookie"));
+        org.mockserver.model.HttpRequest[] redirected = server.retrieveRecordedRequests(
+                request().withMethod("POST").withPath("/target"));
+        assertEquals(1, redirected.length);
+        String cookie = redirected[0].getFirstHeader("Cookie");
+        assertTrue(cookie == null || cookie.isEmpty(),
+                "A POST redirect must not allow a supplied CookieHandler to inject cookies");
+    }
+
+    @Test
+    public void testSameOriginPostRedirectDoesNotUseSuppliedAuthenticator() throws Exception {
+        server = ClientAndServer.startClientAndServer(0);
+        int port = server.getLocalPort();
+        String credentials = "Basic " + java.util.Base64.getEncoder()
+                .encodeToString("user:secret".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        server.when(request().withMethod("POST").withPath("/redirect"))
+                .respond(response()
+                        .withStatusCode(307)
+                        .withHeader("Location", "http://localhost:" + port + "/target"));
+        server.when(request().withMethod("POST").withPath("/target").withHeader("Authorization", credentials))
+                .respond(response().withStatusCode(200).withBody("authenticated"));
+        server.when(request().withMethod("POST").withPath("/target"))
+                .respond(response().withStatusCode(401).withHeader("WWW-Authenticate", "Basic realm=\"a2a\""));
+        HttpClient suppliedClient = HttpClient.newBuilder()
+                .authenticator(new Authenticator() {
+                    @Override
+                    protected java.net.PasswordAuthentication getPasswordAuthentication() {
+                        return new java.net.PasswordAuthentication("user", "secret".toCharArray());
+                    }
+                })
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .build();
+        JdkA2AHttpClient client = new JdkA2AHttpClient(suppliedClient);
+
+        A2AHttpResponse direct = client.createPost()
+                .url("http://localhost:" + port + "/target")
+                .body("{}")
+                .followRedirects(true)
+                .post();
+        assertEquals(200, direct.status(), "The supplied Authenticator must answer the challenge");
+
+        assertThrows(IOException.class, () -> client.createPost()
+                .url("http://localhost:" + port + "/redirect")
+                .body("{}")
+                .followRedirects(true)
+                .post());
+        assertEquals(1, server.retrieveRecordedRequests(
+                request().withMethod("POST").withPath("/target").withHeader("Authorization", credentials)).length,
+                "A POST redirect must not allow a supplied Authenticator to answer a challenge");
+    }
+
+    @Test
     public void testCrossOriginRedirectPreservesSuppliedProxySelector() throws Exception {
         server = ClientAndServer.startClientAndServer(0);
         collector = ClientAndServer.startClientAndServer(0);

@@ -190,6 +190,11 @@ Client client = Client
         .build();
 ```
 
+With `followRedirects(true)`, a non-streaming POST carrying any header other than the A2A headers,
+standard content negotiation headers such as `Accept` or `User-Agent`, or a W3C trace context header
+still does not follow redirects. See
+[HTTP Redirect Handling](security#http-redirect-handling).
+
 ### Setting a Custom `Host` Header
 
 The JDK-based `JdkA2AHttpClient` (the default) delegates to `java.net.http.HttpClient`,

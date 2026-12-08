@@ -19,7 +19,9 @@ public class JSONRPCTransportProvider implements ClientTransportProvider<JSONRPC
         JSONRPCTransportConfig config = clientTransportConfig == null ? new JSONRPCTransportConfig() : clientTransportConfig;
         try {
             return new JSONRPCTransport(config.getHttpClient(), agentCard, agentInterface,
-                    config.getInterceptors(), config.isFollowRedirects(), config.httpClientConfiguration());
+                    config.getInterceptors(),
+                    config.createPostRedirectPolicy(),
+                    config.httpClientConfiguration());
         } catch (IllegalArgumentException e) {
             throw new A2AClientException("Invalid HTTP transport endpoint", e);
         }
