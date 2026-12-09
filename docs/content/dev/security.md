@@ -56,6 +56,42 @@ not follow 307 or 308 redirects, even though they have no body: GET and POST sha
 conservative redirect policy to keep method-preserving redirects consistent. HTTPS-to-HTTP
 redirects are not followed; the client returns the original redirect response.
 
+The JSON-RPC and REST transports add one more restriction when they are configured with
+`followRedirects(true)`. A non-streaming POST follows a redirect only when every request header,
+after interceptors have run, is an A2A header (`A2A-Version`, `A2A-Extensions`, `X-Request-Id`), a
+standard header carrying no credentials (`Accept`, `Accept-Encoding`, `Accept-Language`,
+`Cache-Control`, `Content-Type`, `User-Agent`), or a W3C trace context header (`traceparent`,
+`tracestate`, `baggage`). Any other header, such as an `Authorization` header added
+by an `AuthInterceptor` or a custom header from the `ClientCallContext`, disables the redirect, and
+the client returns the original redirect response. The HTTP clients only protect cross-origin
+redirects; this keeps credentials and other caller headers from being replayed to a same-origin path
+or a trusted redirect origin that the caller did not choose. The first suppression per transport is
+logged as a warning that names the headers but not their values; later ones are logged at `FINE`.
+When the redirect response then fails the request, the exception message also names those headers.
+
+To allow more headers, configure them on the transport. They are added to the default list, and
+names are matched ignoring case:
+
+```java
+Client client = Client
+        .builder(agentCard)
+        .withTransport(RestTransport.class, new RestTransportConfigBuilder()
+                .followRedirects(true)
+                .redirectAllowedHeaders(Set.of("X-Tenant-Hint")))
+        .build();
+```
+
+Allowed headers are sent again to the redirect target. Do not allow a header carrying credentials,
+such as `Authorization` or `Cookie`, unless every possible redirect target may receive it. Allowing
+`Authorization`, `Proxy-Authorization`, or `Cookie` logs a warning when a transport is created.
+
+The JDK client never uses the `CookieHandler` or `Authenticator` of a supplied `HttpClient` for the
+follow-up request of a POST redirect, even within the same origin. The Vert.x client does not manage
+cookies. The Android client cannot isolate process-wide state; see [Android HTTP Client](#android-http-client).
+
+Authenticated calls therefore do not follow redirects by default. When an agent moves, configure the client with
+the final endpoint URL (for example, from an updated agent card) instead of relying on a redirect.
+
 For example, an application can enable a redirect for a regular GET request:
 
 ```java
@@ -101,6 +137,12 @@ one-hop redirects. Android always returns the original redirect response for a c
 `HttpURLConnection` cannot isolate process-wide `CookieHandler` or `Authenticator` state for an
 individual follow-up request, and those globals can change concurrently.
 Neither `getAsyncSSE()` nor `postAsyncSSE()` follows redirects.
+
+For the same reason, a same-origin follow-up request on Android still uses the process-wide
+`CookieHandler` and `Authenticator`: it can carry a cookie, or an `Authorization` header answering an
+authentication challenge, even when the transport-level header policy allowed the redirect. Do not enable
+`followRedirects(true)` on Android when the process installs a default `CookieHandler` or
+`Authenticator` whose credentials must not reach other paths of the agent's origin.
 
 ## Best Practices
 

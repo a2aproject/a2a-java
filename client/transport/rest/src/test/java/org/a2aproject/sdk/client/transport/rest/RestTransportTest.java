@@ -24,19 +24,26 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockserver.model.HttpRequest.request;
 import static org.mockserver.model.HttpResponse.response;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.time.Instant;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.logging.Level;
 import java.util.logging.Logger;
+import java.util.logging.SimpleFormatter;
+import java.util.logging.StreamHandler;
 
 import com.google.gson.Gson;
+import org.a2aproject.sdk.client.transport.spi.PostRedirectPolicy;
 import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallContext;
 import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallInterceptor;
 import org.a2aproject.sdk.client.transport.spi.interceptors.ClientRoutingInterceptor;
@@ -130,6 +137,96 @@ public class RestTransportTest {
     @Test
     public void configBuilderEnablesRedirectFollowing() {
         assertTrue(new RestTransportConfigBuilder().followRedirects(true).build().isFollowRedirects());
+    }
+
+    @Test
+    public void configuredRedirectHeadersKeepRedirectsEnabled() throws Exception {
+        server.when(request().withMethod("POST").withPath("/agent-a/tasks/task-1:cancel"))
+                .respond(response().withStatusCode(307).withHeader("Location", "http://localhost:4001/agent-b"));
+        server.when(request().withMethod("POST").withPath("/agent-b"))
+                .respond(response().withStatusCode(200).withBody(CANCEL_TASK_TEST_RESPONSE));
+        RestTransportConfig config = new RestTransportConfigBuilder()
+                .followRedirects(true)
+                .redirectAllowedHeaders(Set.of("x-custom-header"))
+                .build();
+        assertEquals(Set.of("x-custom-header"), config.getRedirectAllowedHeaders());
+        try (RestTransport transport = new RestTransportProvider().create(config, CARD,
+                new AgentInterface("HTTP+JSON", "http://localhost:4001/agent-a"))) {
+            transport.cancelTask(new CancelTaskParams("task-1"),
+                    new ClientCallContext(Map.of(), Map.of("X-Custom-Header", "value")));
+        }
+        assertEquals(1, server.retrieveRecordedRequests(request().withMethod("POST").withPath("/agent-b")).length);
+    }
+
+    @Test
+    public void allowlistedHeadersKeepRedirectsEnabled() throws Exception {
+        server.when(request().withMethod("POST").withPath("/agent-a/tasks/task-1:cancel"))
+                .respond(response().withStatusCode(307).withHeader("Location", "http://localhost:4001/agent-b"));
+        server.when(request().withMethod("POST").withPath("/agent-b"))
+                .respond(response().withStatusCode(200).withBody(CANCEL_TASK_TEST_RESPONSE));
+        try (RestTransport transport = new RestTransport(null, CARD,
+                new AgentInterface("HTTP+JSON", "http://localhost:4001/agent-a"), null, true)) {
+            transport.cancelTask(new CancelTaskParams("task-1"),
+                    new ClientCallContext(Map.of(), Map.of("X-Request-Id", "request-1")));
+        }
+        assertEquals(1, server.retrieveRecordedRequests(request().withMethod("POST").withPath("/agent-b")).length);
+    }
+
+    @Test
+    public void interceptorCredentialsDisableRedirectsAndWarnOnce() {
+        ClientCallInterceptor credentials = new ClientCallInterceptor() {
+            @Override
+            public PayloadAndHeaders intercept(String methodName, Object payload, Map<String, String> headers,
+                    @Nullable AgentCard agentCard, @Nullable ClientCallContext clientCallContext, @Nullable String tenant) {
+                Map<String, String> updated = new HashMap<>(headers);
+                updated.put("Authorization", "Bearer secret-token");
+                return new PayloadAndHeaders(payload, updated);
+            }
+        };
+        assertRedirectSuppressed(List.of(credentials), Map.of("X-Custom-Header", "private-value"),
+                "Authorization, X-Custom-Header", "private-value", "secret-token");
+    }
+
+    @Test
+    public void customHeaderDisablesRedirectsAndWarnsOnce() {
+        assertRedirectSuppressed(null, Map.of("X-Custom-Header", "private-value"), "X-Custom-Header", "private-value");
+    }
+
+    private void assertRedirectSuppressed(@Nullable List<ClientCallInterceptor> interceptors, Map<String, String> headers,
+            String blockingHeaders, String... hiddenValues) {
+        server.when(request().withMethod("POST").withPath("/agent-a/tasks/task-1:cancel"))
+                .respond(response().withStatusCode(307).withHeader("Location", "http://localhost:4001/agent-b"));
+        RestTransport transport = new RestTransport(null, CARD,
+                new AgentInterface("HTTP+JSON", "http://localhost:4001/agent-a"), interceptors, true);
+        ClientCallContext context = new ClientCallContext(Map.of(), headers);
+        Logger logger = Logger.getLogger(PostRedirectPolicy.class.getName());
+        Level previousLevel = logger.getLevel();
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        StreamHandler handler = new StreamHandler(output, new SimpleFormatter());
+        logger.setLevel(Level.INFO);
+        logger.addHandler(handler);
+        try {
+            A2AClientException failure = assertThrows(A2AClientException.class,
+                    () -> transport.cancelTask(new CancelTaskParams("task-1"), context));
+            assertTrue(failure.getMessage().endsWith(
+                    "(redirect not followed because of request headers " + blockingHeaders + ")"), failure.getMessage());
+            assertThrows(A2AClientException.class, () -> transport.cancelTask(new CancelTaskParams("task-1"), context));
+            handler.flush();
+        } finally {
+            logger.removeHandler(handler);
+            logger.setLevel(previousLevel);
+            handler.close();
+            transport.close();
+        }
+
+        String log = output.toString();
+        assertEquals(1, log.lines()
+                .filter(line -> line.contains("Requested POST redirects disabled by request headers " + blockingHeaders))
+                .count());
+        for (String hiddenValue : hiddenValues) {
+            assertFalse(log.contains(hiddenValue));
+        }
+        assertEquals(0, server.retrieveRecordedRequests(request().withPath("/agent-b")).length);
     }
 
     @Test

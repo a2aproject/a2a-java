@@ -35,6 +35,7 @@ import org.a2aproject.sdk.client.http.A2AHttpClientFactory;
 import org.a2aproject.sdk.client.http.A2AHttpResponse;
 import org.a2aproject.sdk.client.transport.jsonrpc.sse.SSEEventListener;
 import org.a2aproject.sdk.client.transport.spi.ClientTransport;
+import org.a2aproject.sdk.client.transport.spi.PostRedirectPolicy;
 import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallContext;
 import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallInterceptor;
 import org.a2aproject.sdk.client.transport.spi.interceptors.PayloadAndHeaders;
@@ -84,7 +85,7 @@ public class JSONRPCTransport implements ClientTransport, AutoCloseable {
     private final AgentInterface agentInterface;
     private final @Nullable List<ClientCallInterceptor> interceptors;
     private final @Nullable AgentCard agentCard;
-    private final boolean followRedirects;
+    private final PostRedirectPolicy postRedirectPolicy;
 
     public JSONRPCTransport(String agentUrl) {
         this(null, null, new AgentInterface("JSONRPC", agentUrl),  null);
@@ -102,12 +103,13 @@ public class JSONRPCTransport implements ClientTransport, AutoCloseable {
     public JSONRPCTransport(@Nullable A2AHttpClient httpClient, @Nullable AgentCard agentCard,
                             AgentInterface agentInterface, @Nullable List<ClientCallInterceptor> interceptors,
                             boolean followRedirects) {
-        this(httpClient, agentCard, agentInterface, interceptors, followRedirects, A2AHttpClientConfiguration.DEFAULT);
+        this(httpClient, agentCard, agentInterface, interceptors, new PostRedirectPolicy(followRedirects),
+                A2AHttpClientConfiguration.DEFAULT);
     }
 
     JSONRPCTransport(@Nullable A2AHttpClient httpClient, @Nullable AgentCard agentCard,
             AgentInterface agentInterface, @Nullable List<ClientCallInterceptor> interceptors,
-            boolean followRedirects, A2AHttpClientConfiguration configuration) {
+            PostRedirectPolicy postRedirectPolicy, A2AHttpClientConfiguration configuration) {
         this.agentInterface = HttpTransportSecurity.normalizeJsonRpcEndpoint(agentInterface);
         var selected = httpClient == null ? A2AHttpClientFactory.createWithOwnership(configuration)
                 : new ClientSelection(httpClient, false);
@@ -115,7 +117,7 @@ public class JSONRPCTransport implements ClientTransport, AutoCloseable {
         this.httpLifecycle = new HttpStreamLifecycle(selected);
         this.agentCard = agentCard;
         this.interceptors = interceptors == null ? null : List.copyOf(interceptors);
-        this.followRedirects = followRedirects;
+        this.postRedirectPolicy = postRedirectPolicy;
     }
 
     @Override
@@ -363,13 +365,15 @@ public class JSONRPCTransport implements ClientTransport, AutoCloseable {
 
     private String sendPostRequest(String url, PayloadAndHeaders payloadAndHeaders, String method) throws IOException, InterruptedException, JsonProcessingException {
         String requestId = UUID.randomUUID().toString();
-        A2AHttpClient.PostBuilder builder = createPostBuilder(url, payloadAndHeaders, method, followRedirects, requestId);
+        A2AHttpClient.PostBuilder builder = createPostBuilder(url, payloadAndHeaders, method,
+                postRedirectPolicy.allows(payloadAndHeaders), requestId);
         A2AHttpResponse response = builder.post();
         if (!response.success()) {
             JsonRpcCorrelation.validateIfErrorEnvelope(response.body(), requestId);
             int status = response.status();
             String message = "Request failed with HTTP " + status;
-            throw new A2AClientException(message, new A2AClientHTTPError(status, message, response.body(), response.headers().toMap()));
+            throw postRedirectPolicy.explain(new A2AClientException(message,
+                    new A2AClientHTTPError(status, message, response.body(), response.headers().toMap())), status, payloadAndHeaders);
         }
         JsonRpcCorrelation.validate(response.body(), requestId);
         return response.body();
