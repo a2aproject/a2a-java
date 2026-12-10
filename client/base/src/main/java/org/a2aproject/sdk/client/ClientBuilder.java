@@ -80,12 +80,15 @@ import org.slf4j.LoggerFactory;
  *     .build();
  * }</pre>
  * <p>
- * <b>Error handling:</b> For streaming scenarios, configure an error handler to process exceptions:
+ * <b>Error handling:</b> For streaming scenarios, configure an error handler to process exceptions.
+ * The handler is also called with {@code null} when a stream completes without an error:
  * <pre>{@code
  * Client client = Client.builder(card)
  *     .withTransport(JSONRPCTransport.class, new JSONRPCTransportConfigBuilder())
  *     .streamingErrorHandler(throwable -> {
- *         System.err.println("Stream error: " + throwable.getMessage());
+ *         if (throwable != null) {
+ *             System.err.println("Stream error: " + throwable.getMessage());
+ *         }
  *     })
  *     .build();
  * }</pre>
@@ -229,10 +232,16 @@ public class ClientBuilder {
      * applicable when the client and agent both support streaming. For non-streaming scenarios,
      * errors are thrown directly as {@link A2AClientException}.
      * <p>
+     * The handler is called when a stream ends, not only when it fails: it receives the error if
+     * there was one, and {@code null} to signal clean completion. Check for {@code null} before
+     * using the argument.
+     * <p>
      * Example:
      * <pre>{@code
      * builder.streamingErrorHandler(throwable -> {
-     *     if (throwable instanceof A2AClientException e) {
+     *     if (throwable == null) {
+     *         log.debug("Stream completed");
+     *     } else if (throwable instanceof A2AClientException e) {
      *         log.error("A2A error: " + e.getMessage(), e);
      *     } else {
      *         log.error("Unexpected error: " + throwable.getMessage(), throwable);
@@ -240,7 +249,7 @@ public class ClientBuilder {
      * });
      * }</pre>
      *
-     * @param streamErrorHandler the error handler for streaming errors
+     * @param streamErrorHandler the handler called when a stream ends, with the error or {@code null}
      * @return this builder for method chaining
      */
     public ClientBuilder streamingErrorHandler(Consumer<Throwable> streamErrorHandler) {

@@ -593,14 +593,19 @@ public class Client extends AbstractClient {
      *                 tue.getTask().status().state());
      *         }
      *     }),
-     *     throwable -> System.err.println("Subscribe error: " + throwable),
+     *     throwable -> {
+     *         if (throwable != null) {
+     *             System.err.println("Subscribe error: " + throwable);
+     *         }
+     *     },
      *     null
      * );
      * }</pre>
      *
      * @param request the task ID to subscribe to
      * @param consumers the event consumers for processing events (required)
-     * @param streamingErrorHandler error handler for streaming errors (optional)
+     * @param streamingErrorHandler handler called when the stream ends, with the error or with
+     *                              {@code null} on clean completion (optional)
      * @param context custom call context for request interceptors (optional)
      * @throws A2AClientException if subscription is not supported or if the task cannot be found
      */

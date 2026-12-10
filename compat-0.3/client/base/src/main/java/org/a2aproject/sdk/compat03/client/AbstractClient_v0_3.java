@@ -85,7 +85,8 @@ public abstract class AbstractClient_v0_3 {
      *
      * @param request the message
      * @param consumers a list of consumers to pass responses from the remote agent to
-     * @param streamingErrorHandler an error handler that should be used for the streaming case if an error occurs
+     * @param streamingErrorHandler handler called when the stream ends; called with {@code null} to signal
+     *                              clean completion, or with a non-null {@link Throwable} if an error occurs
      * @throws A2AClientException_v0_3 if sending the message fails for any reason
      */
     public void sendMessage(Message_v0_3 request,
@@ -105,7 +106,8 @@ public abstract class AbstractClient_v0_3 {
      *
      * @param request the message
      * @param consumers a list of consumers to pass responses from the remote agent to
-     * @param streamingErrorHandler an error handler that should be used for the streaming case if an error occurs
+     * @param streamingErrorHandler handler called when the stream ends; called with {@code null} to signal
+     *                              clean completion, or with a non-null {@link Throwable} if an error occurs
      * @param context optional client call context for the request (may be {@code null})
      * @throws A2AClientException_v0_3 if sending the message fails for any reason
      */
@@ -323,7 +325,8 @@ public abstract class AbstractClient_v0_3 {
      *
      * @param request the parameters specifying which task's notification configs to delete
      * @param consumers a list of consumers to pass responses from the remote agent to
-     * @param streamingErrorHandler an error handler that should be used for the streaming case if an error occurs
+     * @param streamingErrorHandler handler called when the stream ends; called with {@code null} to signal
+     *                              clean completion, or with a non-null {@link Throwable} if an error occurs
      * @throws A2AClientException_v0_3 if resubscribing fails for any reason
      */
     public void resubscribe(TaskIdParams_v0_3 request, List<BiConsumer<ClientEvent_v0_3, AgentCard_v0_3>> consumers,
@@ -340,7 +343,8 @@ public abstract class AbstractClient_v0_3 {
      *
      * @param request the parameters specifying which task's notification configs to delete
      * @param consumers a list of consumers to pass responses from the remote agent to
-     * @param streamingErrorHandler an error handler that should be used for the streaming case if an error occurs
+     * @param streamingErrorHandler handler called when the stream ends; called with {@code null} to signal
+     *                              clean completion, or with a non-null {@link Throwable} if an error occurs
      * @param context optional client call context for the request (may be {@code null})
      * @throws A2AClientException_v0_3 if resubscribing fails for any reason
      */
