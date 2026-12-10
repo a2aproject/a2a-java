@@ -708,7 +708,7 @@ public class RestHandler {
      * @param tenant the tenant identifier
      * @param taskId the ID of the task
      * @param configId the ID of the configuration to delete
-     * @return the HTTP response with no content on success
+     * @return the HTTP response containing an empty JSON object on success
      */
     public HTTPRestResponse deleteTaskPushNotificationConfiguration(ServerCallContext context, String tenant, @Nullable String taskId, @Nullable String configId) {
         String requiredTaskId = requireNonBlankParam(taskId);
@@ -723,7 +723,7 @@ public class RestHandler {
             EffectiveAgentCard effectiveCard = preflight(tenant, context, PUSH_NOTIFICATIONS);
             DeleteTaskPushNotificationConfigParams params = new DeleteTaskPushNotificationConfigParams(requiredTaskId, requiredConfigId, effectiveCard.tenant());
             requestHandler.onDeleteTaskPushNotificationConfig(params, context);
-            return new HTTPRestResponse(204, APPLICATION_A2A_JSON, "");
+            return new HTTPRestResponse(200, APPLICATION_A2A_JSON, "{}");
         } catch (A2AError e) {
             return createErrorResponse(e);
         } catch (Throwable throwable) {

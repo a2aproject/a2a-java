@@ -606,7 +606,9 @@ public class RestHandlerTest extends AbstractA2ARequestHandlerTest {
         RestHandler handler = new RestHandler(CARD, createCacheMetadata(), requestHandler, internalExecutor);
         taskStore.save(MINIMAL_TASK, false);
         RestHandler.HTTPRestResponse response = handler.deleteTaskPushNotificationConfiguration(callContext, "", MINIMAL_TASK.id(), "default-config-id");
-        Assertions.assertEquals(204, response.getStatusCode());
+        Assertions.assertEquals(200, response.getStatusCode(), response.toString());
+        Assertions.assertEquals(APPLICATION_A2A_JSON, response.getContentType());
+        Assertions.assertEquals("{}", response.getBody());
     }
 
     @Test
