@@ -10,6 +10,7 @@ import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpClient;
 import io.vertx.core.http.HttpClientOptions;
+import io.vertx.core.http.HttpClientRequest;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.core.http.RequestOptions;
 import io.vertx.ext.web.client.HttpRequest;
@@ -406,6 +407,9 @@ public class VertxA2AHttpClient implements A2AHttpClient, AutoCloseable {
      * response is paused immediately on arrival; the appropriate body handler is then
      * wired up and the response is resumed.
      *
+     * <p>Cancelling the returned future ends the stream: the request is reset, which releases
+     * the connection, and no further event or terminal signal is delivered.
+     *
      * @param httpMethod the HTTP method (GET or POST)
      * @param url the absolute request URL
      * @param headers custom headers to add to the request
@@ -426,6 +430,16 @@ public class VertxA2AHttpClient implements A2AHttpClient, AutoCloseable {
 
         CompletableFuture<Void> future = new CompletableFuture<>();
         AtomicBoolean futureCompleted = new AtomicBoolean(false);
+        AtomicReference<@Nullable HttpClientRequest> activeRequest = new AtomicReference<>();
+        future.whenComplete((ignored, error) -> {
+            if (future.isCancelled()) {
+                futureCompleted.set(true);
+                HttpClientRequest request = activeRequest.get();
+                if (request != null) {
+                    request.reset();
+                }
+            }
+        });
 
         RequestOptions options = new RequestOptions()
                 .setAbsoluteURI(url)
@@ -446,6 +460,12 @@ public class VertxA2AHttpClient implements A2AHttpClient, AutoCloseable {
         };
 
         httpClient.request(options).onSuccess(req -> {
+            activeRequest.set(req);
+            if (future.isCancelled()) {
+                // Cancelled while the request was being created: do not send it.
+                req.reset();
+                return;
+            }
             // Install the response handler before sending: a response can arrive before a
             // composed future dispatches its success handler, losing early body chunks.
             req.response().onSuccess(response -> {
