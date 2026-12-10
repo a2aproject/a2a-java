@@ -41,6 +41,31 @@ APIKeySecurityScheme unsafeScheme = new APIKeySecurityScheme(
 
 Additionally, API keys are only injected when the security scheme explicitly specifies header-based transport (`Location.HEADER`). Query parameter and cookie-based API keys are not injected as HTTP headers.
 
+To allow more header names, set them on the interceptor's builder when configuring the transport. They are added to `AuthInterceptor.DEFAULT_API_KEY_HEADERS` and matched case-insensitively. Only add headers dedicated to credentials for the agents the client talks to; like other credential headers, they prevent POST redirects unless they are also listed in the transport's `redirectAllowedHeaders`.
+
+```java
+new JSONRPCTransportConfigBuilder()
+    .addInterceptor(AuthInterceptor.builder(credentialService)
+        .additionalApiKeyHeaders(Set.of("X-Custom-Key"))
+        .build());
+```
+
+## Security Requirement Alternatives
+
+`AuthInterceptor` evaluates the Agent Card's security requirements in order and selects the first alternative whose schemes can all be satisfied; it then sends the credentials of every scheme of that alternative. An alternative with no scheme allows anonymous access.
+
+Mutual TLS is negotiated by the transport, not by a header, so the interceptor cannot tell whether a client certificate is configured. By default it treats mutual TLS schemes as unsatisfied and selects another alternative. When the transport presents a client certificate, say so on the interceptor's builder:
+
+```java
+new JSONRPCTransportConfigBuilder()
+    .httpClient(httpClientWithClientCertificate)
+    .addInterceptor(AuthInterceptor.builder(credentialService)
+        .mutualTlsConfigured(true)
+        .build());
+```
+
+To treat other schemes as satisfied outside the interceptor, such as a query or cookie API key that the application supplies itself, override `isSatisfiedExternally`. The v0.3 compatibility layer's `AuthInterceptor_v0_3` offers the same options. See [Authentication](client#authentication) for a complete client example.
+
 ## HTTP Redirect Handling
 
 SDK-managed HTTP clients do not follow redirects automatically by default. A synchronous GET can

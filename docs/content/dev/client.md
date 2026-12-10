@@ -257,6 +257,58 @@ Client client = Client
         .build();
 ```
 
+### Authentication
+
+The SDK does not add credentials to requests by default. Add an `AuthInterceptor` to each transport
+configuration that must authenticate. It reads the security requirements of the Agent Card, selects the
+first alternative whose schemes it can satisfy, and adds a header for each scheme of that alternative. A
+`CredentialService` returns the credential of a security scheme, by the scheme's name in the Agent Card,
+or `null` when it has none:
+
+```java
+CredentialService credentialService = (schemeName, context) ->
+        "bearerAuth".equals(schemeName) ? System.getenv("AGENT_TOKEN") : null;
+
+Client client = Client
+        .builder(agentCard)
+        .withTransport(JSONRPCTransport.class, new JSONRPCTransportConfigBuilder()
+                .addInterceptor(new AuthInterceptor(credentialService))
+                .build())
+        .build();
+```
+
+`InMemoryContextCredentialService` stores credentials per session, using the `sessionId` entry of the
+`ClientCallContext` state.
+
+Use `AuthInterceptor.builder(credentialService)` to change the defaults:
+
+- `mutualTlsConfigured(true)` declares that the transport presents a client certificate, so that mutual
+  TLS schemes of the Agent Card are satisfied. The interceptor cannot see the TLS configuration of the
+  transport, so by default it selects another alternative.
+- `additionalApiKeyHeaders(...)` allows API keys in headers other than the default ones, such as
+  `X-API-Key`. A request with such a header does not follow POST redirects unless the header is also in
+  `redirectAllowedHeaders`.
+
+```java
+// An A2AHttpClient whose TLS context presents a client certificate
+A2AHttpClient httpClient = ...
+
+Client client = Client
+        .builder(agentCard)
+        .withTransport(JSONRPCTransport.class, new JSONRPCTransportConfigBuilder()
+                .httpClient(httpClient)
+                .addInterceptor(AuthInterceptor.builder(credentialService)
+                        .mutualTlsConfigured(true)
+                        .additionalApiKeyHeaders(Set.of("X-Custom-Key"))
+                        .build())
+                .build())
+        .build();
+```
+
+`AuthInterceptor_v0_3` offers the same builder for v0.3 agents. See
+[API Key Header Name Validation](security#api-key-header-name-validation) and
+[Security Requirement Alternatives](security#security-requirement-alternatives).
+
 ### SSE Parser Configuration
 
 The client uses a Server-Sent Events (SSE) parser for streaming responses. You can tune its limits via `SSEParserConfig` to handle agents that return large payloads (e.g., large artifacts or tool results):

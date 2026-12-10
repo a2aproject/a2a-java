@@ -42,7 +42,7 @@ import org.jspecify.annotations.Nullable;
  * RestTransportConfig config = new RestTransportConfigBuilder()
  *     .httpClient(customClient)
  *     .addInterceptor(new LoggingInterceptor())
- *     .addInterceptor(new AuthInterceptor("Bearer token"))
+ *     .addInterceptor(new AuthInterceptor(credentialService))
  *     .build();
  * }</pre>
  *
