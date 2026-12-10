@@ -207,6 +207,8 @@ try {
 
 Always use try-with-resources to avoid leaking `Vertx` instances.
 
+A client that `A2ACardResolver` or `A2A.getAgentCard(...)` takes from `A2AHttpClientFactory` because none was supplied is used for that one request and closed afterwards. A client you pass in yourself is never closed by them.
+
 ### Thread Safety
 
 - **Client instances** are thread-safe — multiple threads can use the same client
