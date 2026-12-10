@@ -320,7 +320,7 @@ public class A2AServerRoutes {
             LOGGER.error("Internal error while processing request", t);
             response = jsonRestHandler.createErrorResponse(new InternalError("Internal error"));
         } finally {
-            sendResponse(rc, response);
+            sendResponse(rc, context, response);
         }
     }
 
@@ -361,7 +361,7 @@ public class A2AServerRoutes {
             }
         } finally {
             if (error != null) {
-                sendResponse(rc, error);
+                sendResponse(rc, context, error);
             } else if (streamingResponse != null) {
                 // Convert Flow.Publisher<String> (JSON) to Multi<String> (SSE-formatted)
                 // CRITICAL: Subscribe synchronously to avoid race condition where EventConsumer
@@ -371,7 +371,8 @@ public class A2AServerRoutes {
                 Multi<String> sseEvents = Multi.createFrom().publisher(streamingResponse.getPublisher())
                         .map(json -> SseFormatter.formatJsonAsSSE(json, eventIdCounter.getAndIncrement()));
                 // Write SSE-formatted strings to HTTP response
-                SseResponseWriter.writeSseStrings(sseEvents, rc, context, streamingMultiSseSupportSubscribedRunnable);
+                SseResponseWriter.writeSseStrings(sseEvents, rc, context, streamingMultiSseSupportSubscribedRunnable,
+                        () -> putActivatedExtensionsHeader(rc, context));
             }
         }
     }
@@ -410,7 +411,7 @@ public class A2AServerRoutes {
             LOGGER.error("Internal error while processing request", t);
             response = jsonRestHandler.createErrorResponse(new InternalError("Internal error"));
         } finally {
-            sendResponse(rc, response);
+            sendResponse(rc, context, response);
         }
     }
 
@@ -436,7 +437,7 @@ public class A2AServerRoutes {
             LOGGER.error("Internal error while processing request", t);
             response = jsonRestHandler.createErrorResponse(new InternalError("Internal error"));
         } finally {
-            sendResponse(rc, response);
+            sendResponse(rc, context, response);
         }
     }
 
@@ -468,7 +469,33 @@ public class A2AServerRoutes {
                 response = jsonRestHandler.createErrorResponse(new InternalError("Internal error"));
             }
         } finally {
-            sendResponse(rc, response);
+            sendResponse(rc, context, response);
+        }
+    }
+
+    /**
+     * Sends the response of a request, with the {@code A2A-Extensions} header listing the extensions the
+     * agent activated while handling it, if any.
+     *
+     * @param rc the Vert.x routing context
+     * @param context the server call context of the request
+     * @param response the response to send, or null to end without body
+     */
+    private void sendResponse(RoutingContext rc, ServerCallContext context, @Nullable HTTPRestResponse response) {
+        putActivatedExtensionsHeader(rc, context);
+        sendResponse(rc, response);
+    }
+
+    /**
+     * Adds the {@code A2A-Extensions} response header listing the extensions the agent activated, if any.
+     *
+     * @param rc the Vert.x routing context
+     * @param context the server call context
+     */
+    private static void putActivatedExtensionsHeader(RoutingContext rc, ServerCallContext context) {
+        String activatedExtensions = A2AExtensions.getActivatedExtensionsHeaderValue(context);
+        if (activatedExtensions != null) {
+            rc.response().putHeader(A2AHeaders.A2A_EXTENSIONS, activatedExtensions);
         }
     }
 
@@ -528,7 +555,7 @@ public class A2AServerRoutes {
             }
         } finally {
             if (error != null) {
-                sendResponse(rc, error);
+                sendResponse(rc, context, error);
             } else if (streamingResponse != null) {
                 // Convert Flow.Publisher<String> (JSON) to Multi<String> (SSE-formatted)
                 // CRITICAL: Subscribe synchronously to avoid race condition where EventConsumer
@@ -538,7 +565,8 @@ public class A2AServerRoutes {
                 Multi<String> sseEvents = Multi.createFrom().publisher(streamingResponse.getPublisher())
                         .map(json -> SseFormatter.formatJsonAsSSE(json, eventIdCounter.getAndIncrement()));
                 // Write SSE-formatted strings to HTTP response
-                SseResponseWriter.writeSseStrings(sseEvents, rc, context, streamingMultiSseSupportSubscribedRunnable);
+                SseResponseWriter.writeSseStrings(sseEvents, rc, context, streamingMultiSseSupportSubscribedRunnable,
+                        () -> putActivatedExtensionsHeader(rc, context));
             }
         }
     }
@@ -570,7 +598,7 @@ public class A2AServerRoutes {
             LOGGER.error("Internal error while processing request", t);
             response = jsonRestHandler.createErrorResponse(new InternalError("Internal error"));
         } finally {
-            sendResponse(rc, response);
+            sendResponse(rc, context, response);
         }
     }
 
@@ -596,7 +624,7 @@ public class A2AServerRoutes {
             LOGGER.error("Internal error while processing request", t);
             response = jsonRestHandler.createErrorResponse(new InternalError("Internal error"));
         } finally {
-            sendResponse(rc, response);
+            sendResponse(rc, context, response);
         }
     }
 
@@ -629,7 +657,7 @@ public class A2AServerRoutes {
             LOGGER.error("Internal error while processing request", t);
             response = jsonRestHandler.createErrorResponse(new InternalError("Internal error"));
         } finally {
-            sendResponse(rc, response);
+            sendResponse(rc, context, response);
         }
     }
 
@@ -657,7 +685,7 @@ public class A2AServerRoutes {
             LOGGER.error("Internal error while processing request", t);
             response = jsonRestHandler.createErrorResponse(new InternalError("Internal error"));
         } finally {
-            sendResponse(rc, response);
+            sendResponse(rc, context, response);
         }
     }
 
