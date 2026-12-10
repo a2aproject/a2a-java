@@ -153,11 +153,11 @@ import org.jspecify.annotations.Nullable;
  * // ... client disconnects ...
  *
  * // Later, reconnect and resume receiving events
- * String taskId = "task-123";  // From original request
+ * String taskId = "task-123";  // ID saved from the original TaskEvent
  * client.subscribeToTask(
  *     new TaskIdParams(taskId),
  *     List.of((event, card) -> {
- *         // Process events from where we left off
+ *         // Handle the current task snapshot, then subsequent updates
  *     }),
  *     null,  // error handler
  *     null   // context
@@ -563,18 +563,18 @@ public class Client extends AbstractClient {
     }
 
     /**
-     * Subscribe to an existing task to receive remaining events.
+     * Subscribe to updates for an ongoing task.
      * <p>
-     * This method is useful when a client disconnects during a long-running task and wants to
-     * resume receiving events without starting a new task. The agent will deliver any events
-     * that occurred since the original subscription.
+     * After a disconnect, use the task ID saved from the original {@link TaskEvent}.
+     * In A2A 1.0, the client first delivers the current task snapshot as a {@link TaskEvent},
+     * then updates as they occur. Clients cannot rely on replay of events missed while disconnected.
      * <p>
      * <b>Requirements:</b>
      * <ul>
      *   <li>Both {@link ClientConfig#isStreaming()} and {@link org.a2aproject.sdk.spec.AgentCapabilities#streaming()}
      *       must be {@code true}</li>
-     *   <li>The task must still exist and not be in a final state (or the agent must support
-     *       historical event replay)</li>
+     *   <li>The task must still exist and be in a non-terminal state. Use
+     *       {@link #getTask(TaskQueryParams)} to retrieve a terminal task.</li>
      * </ul>
      * <p>
      * Example:
@@ -588,7 +588,9 @@ public class Client extends AbstractClient {
      * client2.subscribeToTask(
      *     new TaskIdParams(taskId),
      *     List.of((event, card) -> {
-     *         if (event instanceof TaskUpdateEvent tue) {
+     *         if (event instanceof TaskEvent te) {
+     *             System.out.println("Current status: " + te.getTask().status().state());
+     *         } else if (event instanceof TaskUpdateEvent tue) {
      *             System.out.println("Resumed - status: " +
      *                 tue.getTask().status().state());
      *         }

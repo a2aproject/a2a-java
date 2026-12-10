@@ -345,7 +345,7 @@ public abstract class AbstractClient implements AutoCloseable {
      * and update events received from the remote agent. The configured streaming
      * error handler will be used if an error occurs during streaming.
      *
-     * @param request the parameters specifying which task's notification configs to delete
+     * @param request the ID of the task to subscribe to
      * @throws A2AClientException if resubscribing fails for any reason
      */
     public void subscribeToTask(@NonNull TaskIdParams request) throws A2AClientException {
@@ -359,7 +359,7 @@ public abstract class AbstractClient implements AutoCloseable {
      * and update events received from the remote agent. The configured streaming
      * error handler will be used if an error occurs during streaming.
      *
-     * @param request the parameters specifying which task's notification configs to delete
+     * @param request the ID of the task to subscribe to
      * @param context optional client call context for the request
      * @throws A2AClientException if resubscribing fails for any reason
      */
@@ -375,7 +375,7 @@ public abstract class AbstractClient implements AutoCloseable {
      * update events received from the remote agent. The specified streaming error
      * handler will be used if an error occurs during streaming.
      *
-     * @param request the parameters specifying which task's notification configs to delete
+     * @param request the ID of the task to subscribe to
      * @param consumers a list of consumers to pass responses from the remote agent to
      * @param streamingErrorHandler an error handler that should be used for the streaming case if an error occurs
      * @throws A2AClientException if resubscribing fails for any reason
@@ -393,7 +393,7 @@ public abstract class AbstractClient implements AutoCloseable {
      * update events received from the remote agent. The specified streaming error
      * handler will be used if an error occurs during streaming.
      *
-     * @param request the parameters specifying which task's notification configs to delete
+     * @param request the ID of the task to subscribe to
      * @param consumers a list of consumers to pass responses from the remote agent to
      * @param streamingErrorHandler an error handler that should be used for the streaming case if an error occurs
      * @param context optional client call context for the request
