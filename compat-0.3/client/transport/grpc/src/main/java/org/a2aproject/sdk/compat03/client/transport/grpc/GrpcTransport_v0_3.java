@@ -70,6 +70,7 @@ public class GrpcTransport_v0_3 implements ClientTransport_v0_3 {
     private final A2AServiceStub asyncStub;
     private final @Nullable List<ClientCallInterceptor_v0_3> interceptors;
     private AgentCard_v0_3 agentCard;
+    private final GrpcStreamLifecycle_v0_3 streams = new GrpcStreamLifecycle_v0_3();
     public GrpcTransport_v0_3(Channel channel, AgentCard_v0_3 agentCard) {
         this(channel, agentCard, null);
     }
@@ -118,7 +119,9 @@ public class GrpcTransport_v0_3 implements ClientTransport_v0_3 {
 
         try {
             A2AServiceStub stubWithMetadata = createAsyncStubWithMetadata(context, payloadAndHeaders);
-            stubWithMetadata.sendStreamingMessage(InterceptorPayloads.buildAndCast(payloadAndHeaders.getPayload(), SendMessageRequest.class, Message.Builder.class, Message.Builder::build), streamObserver);
+            SendMessageRequest effective =
+                    InterceptorPayloads.buildAndCast(payloadAndHeaders.getPayload(), SendMessageRequest.class, Message.Builder.class, Message.Builder::build);
+            streams.start(streamObserver, observer -> stubWithMetadata.sendStreamingMessage(effective, observer));
         } catch (StatusRuntimeException e) {
             throw GrpcErrorMapper_v0_3.mapGrpcError(e, "Failed to send streaming message request: ");
         }
@@ -260,7 +263,9 @@ public class GrpcTransport_v0_3 implements ClientTransport_v0_3 {
 
         try {
             A2AServiceStub stubWithMetadata = createAsyncStubWithMetadata(context, payloadAndHeaders);
-            stubWithMetadata.taskSubscription(InterceptorPayloads.buildAndCast(payloadAndHeaders.getPayload(), TaskSubscriptionRequest.class, Message.Builder.class, Message.Builder::build), streamObserver);
+            TaskSubscriptionRequest effective =
+                    InterceptorPayloads.buildAndCast(payloadAndHeaders.getPayload(), TaskSubscriptionRequest.class, Message.Builder.class, Message.Builder::build);
+            streams.start(streamObserver, observer -> stubWithMetadata.taskSubscription(effective, observer));
         } catch (StatusRuntimeException e) {
             throw GrpcErrorMapper_v0_3.mapGrpcError(e, "Failed to resubscribe task push notification config: ");
         }
@@ -272,8 +277,15 @@ public class GrpcTransport_v0_3 implements ClientTransport_v0_3 {
         return agentCard;
     }
 
+    /**
+     * Cancels the streaming calls this transport still has open. Each interrupted stream receives
+     * a cancellation error through its terminal callback, and a streaming call made afterwards is
+     * cancelled without being sent. The channel is left open, because it comes from the channel
+     * factory and may be shared: its owner shuts it down. Subsequent close calls have no effect.
+     */
     @Override
     public void close() {
+        streams.close();
     }
 
     private SendMessageRequest createGrpcSendMessageRequest(MessageSendParams_v0_3 messageSendParams) {

@@ -246,6 +246,11 @@ Client client = Client
         .build();
 ```
 
+`Client.close()` cancels the streaming calls the gRPC transport still has open. Each of them
+receives a `CancellationException` through its streaming error handler. The channel is not shut
+down, because it comes from your channel factory and may be shared, so shut it down yourself once
+the clients that use it are closed.
+
 ### Multiple Transports
 
 ```java
