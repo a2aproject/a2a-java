@@ -45,7 +45,7 @@ public class Utils {
     static final int MAX_TENANT_LENGTH = 256;
 
     /** Matches both {@code /.well-known/agent-card.json} and {@code /.well-known/{tenant}/agent-card.json} at end of URL.
-     *  Tenant characters are constrained to the same set enforced by {@link #validateTenant}: {@code [a-zA-Z0-9_.-]}. */
+     *  Tenant characters are constrained to the same set enforced by {@link #canonicalizeTenant}: {@code [a-zA-Z0-9_.-]}. */
     private static final Pattern WELL_KNOWN_SUFFIX = Pattern.compile("/\\.well-known/([a-zA-Z0-9_.\\-]+/)?agent-card\\.json$");
 
     /** Validates that a (normalized) tenant identifier contains only safe characters: {@code [a-zA-Z0-9_.-]}. */
@@ -267,27 +267,23 @@ public class Utils {
     }
 
     /**
-     * Validates that a tenant identifier is safe and well-formed.
+     * Validates a tenant and strips optional leading and trailing slashes.
      * <p>
-     * A tenant must be a simple identifier — it must not contain URL path elements
-     * such as {@code /} or {@code ?}. Null and blank values are silently accepted
-     * (they mean "no tenant"). This method rejects:
-     * <ul>
-     * <li>Excessive length (max 256 characters)</li>
-     * <li>Invalid characters (only allows {@code a-zA-Z0-9_-.})</li>
-     * </ul>
+     * After stripping optional boundary slashes, a tenant must be at most 256 characters long
+     * and contain only {@code a-zA-Z0-9_-.}. The dot segments {@code .} and {@code ..} are invalid.
      *
-     * @param tenant the tenant identifier to validate, may be {@code null}
+     * @param tenant supplied tenant identifier
+     * @return the canonical tenant, or {@code null} for unscoped requests with null, blank, or empty normalized tenants
      * @throws IllegalArgumentException if the tenant is invalid or unsafe
      */
-    public static void validateTenant(@Nullable String tenant) {
+    public static @Nullable String canonicalizeTenant(@Nullable String tenant) {
         if (tenant == null || tenant.isBlank()) {
-            return;
+            return null;
         }
 
         String stripped = normalizeTenant(tenant);
         if (stripped.isEmpty()) {
-            return;
+            return null;
         }
 
         if (stripped.length() > MAX_TENANT_LENGTH) {
@@ -298,6 +294,10 @@ public class Utils {
             throw new IllegalArgumentException(
                     "Tenant contains invalid characters. Only a-zA-Z0-9_-. are allowed");
         }
+        if (".".equals(stripped) || "..".equals(stripped)) {
+            throw new IllegalArgumentException("Tenant cannot be a dot segment");
+        }
+        return stripped;
     }
 
     /**
@@ -310,7 +310,13 @@ public class Utils {
         return "/.well-known/" + normalizeTenant(tenant) + "/agent-card.json";
     }
 
-    static String normalizeTenant(String tenant) {
+    /**
+     * Removes optional leading and trailing slashes from a tenant identifier.
+     *
+     * @param tenant tenant identifier
+     * @return the tenant identifier without the surrounding slashes
+     */
+    private static String normalizeTenant(String tenant) {
         String stripped = tenant;
         if (stripped.startsWith("/")) {
             stripped = stripped.substring(1);
@@ -337,64 +343,8 @@ public class Utils {
      * @throws IllegalArgumentException if the tenant is invalid or unsafe
      */
     private static String extractTenant(@Nullable String agentTenant, @Nullable String tenant) {
-        String raw = tenant;
-        if (raw == null || raw.isBlank()) {
-            raw = agentTenant;
-        }
-        if (raw == null || raw.isBlank()) {
-            return "";
-        }
-
-        validateTenant(raw);
-
-        String stripped = normalizeTenant(raw);
-        if (stripped.isEmpty()) {
-            return "";
-        }
-
-        return "/" + stripped;
+        String selected = canonicalizeTenant(tenant == null || tenant.isBlank() ? agentTenant : tenant);
+        return selected == null ? "" : "/" + selected;
     }
 
-    /**
-     * Builds a base URL for A2A operations by combining the agent's URL with a tenant identifier.
-     * <p>
-     * This method:
-     * <ul>
-     * <li>Uses the tenant from the {@link AgentInterface} as the default</li>
-     * <li>Allows overriding with a custom tenant if provided</li>
-     * <li>Normalizes trailing slashes on the base URL</li>
-     * <li>Validates the tenant (must be a simple identifier — no {@code /} or {@code ?})</li>
-     * <li>Avoids doubling the tenant when the URL already ends with the tenant path</li>
-     * </ul>
-     * <p>
-     * Example:
-     * <pre>{@code
-     * AgentInterface iface = new AgentInterface("jsonrpc", "http://example.com", "default-tenant");
-     * String url = Utils.buildBaseUrl(iface, null);
-     * // Returns: "http://example.com/default-tenant"
-     *
-     * String url2 = Utils.buildBaseUrl(iface, "custom-tenant");
-     * // Returns: "http://example.com/custom-tenant"
-     *
-     * // URL already contains the tenant — no doubling
-     * AgentInterface iface3 = new AgentInterface("http+json", "http://example.com/acme");
-     * String url3 = Utils.buildBaseUrl(iface3, "acme");
-     * // Returns: "http://example.com/acme"
-     * }</pre>
-     *
-     * @param agentInterface the agent interface containing the base URL and default tenant, must not be null
-     * @param tenant the tenant identifier override, may be null to use the interface default
-     * @return the complete base URL with tenant path appended
-     * @throws IllegalArgumentException if agentInterface is null or tenant validation fails
-     */
-    public static String buildBaseUrl(AgentInterface agentInterface, @Nullable String tenant) {
-        checkNotNullParam("agentInterface", agentInterface);
-
-        String baseUrl = stripTrailingSlash(agentInterface.url());
-        String tenantPath = extractTenant(agentInterface.tenant(), tenant);
-        if (!tenantPath.isEmpty() && baseUrl.endsWith(tenantPath)) {
-            return baseUrl;
-        }
-        return baseUrl + tenantPath;
-    }
 }

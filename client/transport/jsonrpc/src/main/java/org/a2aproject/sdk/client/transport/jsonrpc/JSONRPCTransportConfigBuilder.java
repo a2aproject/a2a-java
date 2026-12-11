@@ -3,7 +3,7 @@ package org.a2aproject.sdk.client.transport.jsonrpc;
 import org.a2aproject.sdk.client.http.A2AHttpClient;
 import org.a2aproject.sdk.client.http.A2AHttpClientConfiguration;
 import org.a2aproject.sdk.client.http.A2AHttpClientFactory;
-import org.a2aproject.sdk.client.transport.spi.ClientTransportConfigBuilder;
+import org.a2aproject.sdk.client.transport.spi.HttpTransportConfigBuilder;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -63,11 +63,10 @@ import org.jspecify.annotations.Nullable;
  * @see A2AHttpClient
  * @see org.a2aproject.sdk.client.http.JdkA2AHttpClient
  */
-public class JSONRPCTransportConfigBuilder extends ClientTransportConfigBuilder<JSONRPCTransportConfig, JSONRPCTransportConfigBuilder> {
+public class JSONRPCTransportConfigBuilder extends HttpTransportConfigBuilder<JSONRPCTransportConfig, JSONRPCTransportConfigBuilder> {
 
     private @Nullable A2AHttpClient httpClient;
     private A2AHttpClientConfiguration httpClientConfiguration = A2AHttpClientConfiguration.DEFAULT;
-    private boolean followRedirects;
 
     /**
      * Set the HTTP client to use for JSON-RPC requests.
@@ -109,20 +108,14 @@ public class JSONRPCTransportConfigBuilder extends ClientTransportConfigBuilder<
     }
 
     /**
-     * Enables explicit, one-hop redirect following for non-streaming POST requests.
-     *
-     * <p>Disabled by default. The configured {@link A2AHttpClient} remains responsible for
-     * applying its redirect-header policy. When using {@code JdkA2AHttpClient} with a supplied
-     * JDK client, that JDK client must have native redirects disabled.
-     *
-     * <p>Streaming SSE requests are never redirected.
-     *
-     * @param followRedirects whether non-streaming POST requests may follow a redirect
-     * @return this builder for method chaining
+     * {@inheritDoc}
+     * <p>
+     * Overridden to keep the {@code JSONRPCTransportConfigBuilder} return type in the method descriptor,
+     * for binary compatibility.
      */
+    @Override
     public JSONRPCTransportConfigBuilder followRedirects(boolean followRedirects) {
-        this.followRedirects = followRedirects;
-        return this;
+        return super.followRedirects(followRedirects);
     }
 
     /**
@@ -135,7 +128,8 @@ public class JSONRPCTransportConfigBuilder extends ClientTransportConfigBuilder<
      */
     @Override
     public JSONRPCTransportConfig build() {
-        JSONRPCTransportConfig config = new JSONRPCTransportConfig(httpClient, followRedirects, httpClientConfiguration);
+        JSONRPCTransportConfig config = new JSONRPCTransportConfig(httpClient, followRedirects, redirectAllowedHeaders,
+                httpClientConfiguration);
         config.setInterceptors(this.interceptors);
         return config;
     }

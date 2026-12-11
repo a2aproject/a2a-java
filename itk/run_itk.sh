@@ -21,6 +21,11 @@ ITK_SCENARIO_SET=shared
 ITK_COPY_PROTO=0
 ITK_MOUNT_ITK_DIR=0
 
+# Keep the service's Maven local repositories in the launcher cache, which the
+# shared driver bind-mounts from the host's ~/.cache/a2a-itk-launcher, so CI can
+# persist them with actions/cache instead of downloading from Central each run.
+ITK_EXTRA_DOCKER_ARGS=(-e ITK_MAVEN_CURRENT_REPO_DIR=/root/.cache/a2a-itk/maven-repos)
+
 # --- bootstrap -------------------------------------------------------------
 # The shared driver lives in a2a-itk, so the checkout has to exist before it
 # can be sourced. CI has already placed it here via actions/checkout; locally

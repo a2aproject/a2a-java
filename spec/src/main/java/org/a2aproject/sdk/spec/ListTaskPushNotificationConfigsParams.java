@@ -29,7 +29,7 @@ public record ListTaskPushNotificationConfigsParams(String id, int pageSize, Str
      */
     public ListTaskPushNotificationConfigsParams {
         ResourceIdValidation.check("taskId", id);
-        Utils.validateTenant(tenant);
+        Utils.canonicalizeTenant(tenant);
     }
 
     /**

@@ -14,6 +14,7 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.MalformedURLException;
+import java.net.Proxy;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
@@ -25,6 +26,9 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
+
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLSocketFactory;
 
 import org.a2aproject.sdk.client.http.A2AHttpClient;
 import org.a2aproject.sdk.client.http.A2AHttpHeaders;
@@ -59,6 +63,7 @@ public class AndroidA2AHttpClient implements A2AHttpClient {
 
   private final SSEParserConfig sseParserConfig;
   private final RedirectHeaderPolicy redirectHeaderPolicy;
+  private final ConnectionFactory connectionFactory;
 
   public AndroidA2AHttpClient() {
     this(SSEParserConfig.DEFAULT, RedirectHeaderPolicy.DEFAULT);
@@ -92,23 +97,48 @@ public class AndroidA2AHttpClient implements A2AHttpClient {
    */
   public AndroidA2AHttpClient(
       SSEParserConfig sseParserConfig, RedirectHeaderPolicy redirectHeaderPolicy) {
+    this(sseParserConfig, redirectHeaderPolicy, null, null);
+  }
+
+  AndroidA2AHttpClient(
+      SSEParserConfig sseParserConfig, RedirectHeaderPolicy redirectHeaderPolicy,
+      @Nullable Proxy proxy, @Nullable SSLSocketFactory tlsSocketFactory) {
     this.sseParserConfig = checkNotNullParam("sseParserConfig", sseParserConfig);
     this.redirectHeaderPolicy = checkNotNullParam("redirectHeaderPolicy", redirectHeaderPolicy);
+    this.connectionFactory = new ConnectionFactory(proxy, tlsSocketFactory);
   }
 
   @Override
   public GetBuilder createGet() {
-    return new AndroidGetBuilder(sseParserConfig, redirectHeaderPolicy);
+    return new AndroidGetBuilder(sseParserConfig, redirectHeaderPolicy, connectionFactory);
   }
 
   @Override
   public PostBuilder createPost() {
-    return new AndroidPostBuilder(sseParserConfig, redirectHeaderPolicy);
+    return new AndroidPostBuilder(sseParserConfig, redirectHeaderPolicy, connectionFactory);
   }
 
   @Override
   public DeleteBuilder createDelete() {
-    return new AndroidDeleteBuilder(sseParserConfig, redirectHeaderPolicy);
+    return new AndroidDeleteBuilder(sseParserConfig, redirectHeaderPolicy, connectionFactory);
+  }
+
+  private static class ConnectionFactory {
+    private final @Nullable Proxy proxy;
+    private final @Nullable SSLSocketFactory tlsSocketFactory;
+
+    ConnectionFactory(@Nullable Proxy proxy, @Nullable SSLSocketFactory tlsSocketFactory) {
+      this.proxy = proxy;
+      this.tlsSocketFactory = tlsSocketFactory;
+    }
+
+    HttpURLConnection openConnection(URL url) throws IOException {
+      HttpURLConnection connection = (HttpURLConnection) (proxy == null ? url.openConnection() : url.openConnection(proxy));
+      if (tlsSocketFactory != null && connection instanceof HttpsURLConnection secure) {
+        secure.setSSLSocketFactory(tlsSocketFactory);
+      }
+      return connection;
+    }
   }
 
   private abstract static class AndroidBuilder<T extends Builder<T>> implements Builder<T> {
@@ -116,10 +146,13 @@ public class AndroidA2AHttpClient implements A2AHttpClient {
     protected Map<String, String> headers = new HashMap<>();
     protected final SSEParserConfig sseParserConfig;
     protected final RedirectHeaderPolicy redirectHeaderPolicy;
+    private final ConnectionFactory connectionFactory;
 
-    AndroidBuilder(SSEParserConfig sseParserConfig, RedirectHeaderPolicy redirectHeaderPolicy) {
+    AndroidBuilder(SSEParserConfig sseParserConfig, RedirectHeaderPolicy redirectHeaderPolicy,
+        ConnectionFactory connectionFactory) {
       this.sseParserConfig = sseParserConfig;
       this.redirectHeaderPolicy = redirectHeaderPolicy;
+      this.connectionFactory = connectionFactory;
     }
 
     @Override
@@ -160,7 +193,7 @@ public class AndroidA2AHttpClient implements A2AHttpClient {
       } catch (URISyntaxException e) {
         throw new MalformedURLException("Invalid URL: " + url);
       }
-      HttpURLConnection connection = (HttpURLConnection) urlObj.openConnection();
+      HttpURLConnection connection = connectionFactory.openConnection(urlObj);
       connection.setRequestMethod(method);
       connection.setConnectTimeout(15000); // 15 seconds
       connection.setReadTimeout(60000);    // 60 seconds
@@ -374,8 +407,9 @@ public class AndroidA2AHttpClient implements A2AHttpClient {
   private static class AndroidGetBuilder extends AndroidBuilder<GetBuilder> implements GetBuilder {
     private boolean followRedirects = false;
 
-AndroidGetBuilder(SSEParserConfig sseParserConfig, RedirectHeaderPolicy redirectHeaderPolicy) {
-      super(sseParserConfig, redirectHeaderPolicy);
+    AndroidGetBuilder(SSEParserConfig sseParserConfig, RedirectHeaderPolicy redirectHeaderPolicy,
+        ConnectionFactory connectionFactory) {
+      super(sseParserConfig, redirectHeaderPolicy, connectionFactory);
     }
 
     @Override
@@ -429,8 +463,9 @@ AndroidGetBuilder(SSEParserConfig sseParserConfig, RedirectHeaderPolicy redirect
     private String body = "";
     private boolean followRedirects = false;
 
-AndroidPostBuilder(SSEParserConfig sseParserConfig, RedirectHeaderPolicy redirectHeaderPolicy) {
-      super(sseParserConfig, redirectHeaderPolicy);
+    AndroidPostBuilder(SSEParserConfig sseParserConfig, RedirectHeaderPolicy redirectHeaderPolicy,
+        ConnectionFactory connectionFactory) {
+      super(sseParserConfig, redirectHeaderPolicy, connectionFactory);
     }
 
     @Override
@@ -516,8 +551,9 @@ AndroidPostBuilder(SSEParserConfig sseParserConfig, RedirectHeaderPolicy redirec
 
   private static class AndroidDeleteBuilder extends AndroidBuilder<DeleteBuilder>
       implements DeleteBuilder {
-AndroidDeleteBuilder(SSEParserConfig sseParserConfig, RedirectHeaderPolicy redirectHeaderPolicy) {
-      super(sseParserConfig, redirectHeaderPolicy);
+    AndroidDeleteBuilder(SSEParserConfig sseParserConfig, RedirectHeaderPolicy redirectHeaderPolicy,
+        ConnectionFactory connectionFactory) {
+      super(sseParserConfig, redirectHeaderPolicy, connectionFactory);
     }
 
     @Override

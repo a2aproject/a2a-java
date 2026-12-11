@@ -29,7 +29,7 @@ public record DeleteTaskPushNotificationConfigParams(String taskId, String id, @
     public DeleteTaskPushNotificationConfigParams {
         ResourceIdValidation.check("taskId", taskId);
         ResourceIdValidation.check("configId", id);
-        Utils.validateTenant(tenant);
+        Utils.canonicalizeTenant(tenant);
     }
 
     /**

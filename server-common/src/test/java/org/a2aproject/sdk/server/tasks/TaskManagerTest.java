@@ -840,6 +840,56 @@ public class TaskManagerTest {
     }
 
     @Test
+    public void testRejectLocalArtifactUpdateOnTerminalState() throws A2AServerException {
+        Task completedTask = Task.builder()
+                .id("task-terminal-artifact")
+                .contextId("ctx-1")
+                .status(new TaskStatus(TaskState.TASK_STATE_COMPLETED))
+                .build();
+        taskStore.save(completedTask, false);
+        TaskManager tm = new TaskManager("task-terminal-artifact", "ctx-1", taskStore, null);
+
+        // An artifact produced on this node after the terminal state must be rejected
+        TaskArtifactUpdateEvent lateArtifact = TaskArtifactUpdateEvent.builder()
+                .taskId("task-terminal-artifact")
+                .contextId("ctx-1")
+                .artifact(Artifact.builder().artifactId("late").parts(new TextPart("late")).build())
+                .build();
+        assertThrows(A2AServerException.class, () -> tm.saveTaskEvent(lateArtifact, false));
+
+        Task stored = taskStore.get("task-terminal-artifact");
+        assertEquals(TaskState.TASK_STATE_COMPLETED, stored.status().state());
+        assertTrue(stored.artifacts() == null || stored.artifacts().isEmpty());
+    }
+
+    @Test
+    public void testReplicatedArtifactUpdateOnTerminalStateAllowed() throws A2AServerException {
+        // The task as the node that ran the agent stored it in a shared TaskStore: the artifact, then COMPLETED
+        Artifact artifact = Artifact.builder().artifactId("result").parts(new TextPart("result")).build();
+        Task completedTask = Task.builder()
+                .id("task-replicated-artifact")
+                .contextId("ctx-1")
+                .status(new TaskStatus(TaskState.TASK_STATE_COMPLETED))
+                .artifacts(List.of(artifact))
+                .build();
+        taskStore.save(completedTask, false);
+        TaskManager tm = new TaskManager("task-replicated-artifact", "ctx-1", taskStore, null);
+
+        // The replicated copy of that artifact reaches another node after COMPLETED was stored: it is not rejected
+        TaskArtifactUpdateEvent replicated = TaskArtifactUpdateEvent.builder()
+                .taskId("task-replicated-artifact")
+                .contextId("ctx-1")
+                .artifact(artifact)
+                .build();
+        assertTrue(tm.saveTaskEvent(replicated, true));
+
+        Task stored = taskStore.get("task-replicated-artifact");
+        assertEquals(TaskState.TASK_STATE_COMPLETED, stored.status().state());
+        assertEquals(1, stored.artifacts().size());
+        assertEquals("result", stored.artifacts().get(0).artifactId());
+    }
+
+    @Test
     public void testRejectTaskEventOverwritingTerminalState() throws A2AServerException {
         Task completedTask = Task.builder()
                 .id("task-terminal-3")

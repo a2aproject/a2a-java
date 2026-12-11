@@ -21,6 +21,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
+import com.google.protobuf.Message;
 import com.google.protobuf.MessageOrBuilder;
 
 import org.a2aproject.sdk.client.http.A2AHttpClient;
@@ -28,16 +29,19 @@ import org.a2aproject.sdk.client.http.A2AHttpClientConfiguration;
 import org.a2aproject.sdk.client.http.A2AHttpClientFactory.ClientSelection;
 import org.a2aproject.sdk.client.http.HttpStreamLifecycle;
 import org.a2aproject.sdk.client.transport.spi.HttpTransportSecurity;
+import org.a2aproject.sdk.client.transport.spi.interceptors.ClientRequestInterceptors;
 import org.a2aproject.sdk.common.A2AHeaders;
 import org.a2aproject.sdk.client.http.A2AHttpClientFactory;
 import org.a2aproject.sdk.client.http.A2AHttpResponse;
 import org.a2aproject.sdk.client.transport.jsonrpc.sse.SSEEventListener;
 import org.a2aproject.sdk.client.transport.spi.ClientTransport;
+import org.a2aproject.sdk.client.transport.spi.PostRedirectPolicy;
 import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallContext;
 import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallInterceptor;
 import org.a2aproject.sdk.client.transport.spi.interceptors.PayloadAndHeaders;
 import org.a2aproject.sdk.grpc.utils.JSONRPCUtils;
 import org.a2aproject.sdk.grpc.utils.ProtoUtils;
+import org.a2aproject.sdk.grpc.utils.RequestTenant;
 import org.a2aproject.sdk.jsonrpc.common.json.JsonProcessingException;
 import org.a2aproject.sdk.jsonrpc.common.wrappers.A2AResponse;
 import org.a2aproject.sdk.jsonrpc.common.wrappers.CancelTaskResponse;
@@ -81,7 +85,7 @@ public class JSONRPCTransport implements ClientTransport, AutoCloseable {
     private final AgentInterface agentInterface;
     private final @Nullable List<ClientCallInterceptor> interceptors;
     private final @Nullable AgentCard agentCard;
-    private final boolean followRedirects;
+    private final PostRedirectPolicy postRedirectPolicy;
 
     public JSONRPCTransport(String agentUrl) {
         this(null, null, new AgentInterface("JSONRPC", agentUrl),  null);
@@ -99,12 +103,13 @@ public class JSONRPCTransport implements ClientTransport, AutoCloseable {
     public JSONRPCTransport(@Nullable A2AHttpClient httpClient, @Nullable AgentCard agentCard,
                             AgentInterface agentInterface, @Nullable List<ClientCallInterceptor> interceptors,
                             boolean followRedirects) {
-        this(httpClient, agentCard, agentInterface, interceptors, followRedirects, A2AHttpClientConfiguration.DEFAULT);
+        this(httpClient, agentCard, agentInterface, interceptors, new PostRedirectPolicy(followRedirects),
+                A2AHttpClientConfiguration.DEFAULT);
     }
 
     JSONRPCTransport(@Nullable A2AHttpClient httpClient, @Nullable AgentCard agentCard,
             AgentInterface agentInterface, @Nullable List<ClientCallInterceptor> interceptors,
-            boolean followRedirects, A2AHttpClientConfiguration configuration) {
+            PostRedirectPolicy postRedirectPolicy, A2AHttpClientConfiguration configuration) {
         this.agentInterface = HttpTransportSecurity.normalizeJsonRpcEndpoint(agentInterface);
         var selected = httpClient == null ? A2AHttpClientFactory.createWithOwnership(configuration)
                 : new ClientSelection(httpClient, false);
@@ -112,14 +117,14 @@ public class JSONRPCTransport implements ClientTransport, AutoCloseable {
         this.httpLifecycle = new HttpStreamLifecycle(selected);
         this.agentCard = agentCard;
         this.interceptors = interceptors == null ? null : List.copyOf(interceptors);
-        this.followRedirects = followRedirects;
+        this.postRedirectPolicy = postRedirectPolicy;
     }
 
     @Override
     public EventKind sendMessage(MessageSendParams request, @Nullable ClientCallContext context) throws A2AClientException {
         checkNotNullParam("request", request);
         PayloadAndHeaders payloadAndHeaders = applyInterceptors(SEND_MESSAGE_METHOD, ProtoUtils.ToProto.sendMessageRequest(request),
-                agentCard, context);
+                request.tenant(), agentCard, context);
 
         try {
             String httpResponseBody = sendPostRequest(agentInterface.url(), payloadAndHeaders, SEND_MESSAGE_METHOD);
@@ -138,7 +143,7 @@ public class JSONRPCTransport implements ClientTransport, AutoCloseable {
         checkNotNullParam("request", request);
         checkNotNullParam("eventConsumer", eventConsumer);
         PayloadAndHeaders payloadAndHeaders = applyInterceptors(SEND_STREAMING_MESSAGE_METHOD,
-                ProtoUtils.ToProto.sendMessageRequest(request), agentCard, context);
+                ProtoUtils.ToProto.sendMessageRequest(request), request.tenant(), agentCard, context);
 
         final AtomicReference<CompletableFuture<Void>> ref = new AtomicReference<>();
         String requestId = UUID.randomUUID().toString();
@@ -170,7 +175,7 @@ public class JSONRPCTransport implements ClientTransport, AutoCloseable {
     public Task getTask(TaskQueryParams request, @Nullable ClientCallContext context) throws A2AClientException {
         checkNotNullParam("request", request);
         PayloadAndHeaders payloadAndHeaders = applyInterceptors(GET_TASK_METHOD, ProtoUtils.ToProto.getTaskRequest(request),
-                agentCard, context);
+                request.tenant(), agentCard, context);
 
         try {
             String httpResponseBody = sendPostRequest(agentInterface.url(), payloadAndHeaders, GET_TASK_METHOD);
@@ -187,7 +192,7 @@ public class JSONRPCTransport implements ClientTransport, AutoCloseable {
     public Task cancelTask(CancelTaskParams request, @Nullable ClientCallContext context) throws A2AClientException {
         checkNotNullParam("request", request);
         PayloadAndHeaders payloadAndHeaders = applyInterceptors(CANCEL_TASK_METHOD, ProtoUtils.ToProto.cancelTaskRequest(request),
-                agentCard, context);
+                request.tenant(), agentCard, context);
 
         try {
             String httpResponseBody = sendPostRequest(agentInterface.url(), payloadAndHeaders, CANCEL_TASK_METHOD);
@@ -204,7 +209,7 @@ public class JSONRPCTransport implements ClientTransport, AutoCloseable {
     public ListTasksResult listTasks(ListTasksParams request, @Nullable ClientCallContext context) throws A2AClientException {
         checkNotNullParam("request", request);
         PayloadAndHeaders payloadAndHeaders = applyInterceptors(LIST_TASK_METHOD, ProtoUtils.ToProto.listTasksParams(request),
-                agentCard, context);
+                request.tenant(), agentCard, context);
         try {
             String httpResponseBody = sendPostRequest(agentInterface.url(), payloadAndHeaders, LIST_TASK_METHOD);
             ListTasksResponse response = unmarshalResponse(httpResponseBody, LIST_TASK_METHOD);
@@ -219,7 +224,7 @@ public class JSONRPCTransport implements ClientTransport, AutoCloseable {
                                                                               @Nullable ClientCallContext context) throws A2AClientException {
         checkNotNullParam("request", request);
         PayloadAndHeaders payloadAndHeaders = applyInterceptors(SET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD,
-                ProtoUtils.ToProto.createTaskPushNotificationConfigRequest(request), agentCard, context);
+                ProtoUtils.ToProto.createTaskPushNotificationConfigRequest(request), request.tenant(), agentCard, context);
 
         try {
             String httpResponseBody = sendPostRequest(agentInterface.url(), payloadAndHeaders, SET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD);
@@ -237,7 +242,7 @@ public class JSONRPCTransport implements ClientTransport, AutoCloseable {
                                                                            @Nullable ClientCallContext context) throws A2AClientException {
         checkNotNullParam("request", request);
         PayloadAndHeaders payloadAndHeaders = applyInterceptors(GET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD,
-                ProtoUtils.ToProto.getTaskPushNotificationConfigRequest(request), agentCard, context);
+                ProtoUtils.ToProto.getTaskPushNotificationConfigRequest(request), request.tenant(), agentCard, context);
 
         try {
             String httpResponseBody = sendPostRequest(agentInterface.url(), payloadAndHeaders, GET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD);
@@ -256,7 +261,7 @@ public class JSONRPCTransport implements ClientTransport, AutoCloseable {
             @Nullable ClientCallContext context) throws A2AClientException {
         checkNotNullParam("request", request);
         PayloadAndHeaders payloadAndHeaders = applyInterceptors(LIST_TASK_PUSH_NOTIFICATION_CONFIG_METHOD,
-                ProtoUtils.ToProto.listTaskPushNotificationConfigsRequest(request), agentCard, context);
+                ProtoUtils.ToProto.listTaskPushNotificationConfigsRequest(request), request.tenant(), agentCard, context);
 
         try {
             String httpResponseBody = sendPostRequest(agentInterface.url(), payloadAndHeaders, LIST_TASK_PUSH_NOTIFICATION_CONFIG_METHOD);
@@ -274,7 +279,7 @@ public class JSONRPCTransport implements ClientTransport, AutoCloseable {
                                                          @Nullable ClientCallContext context) throws A2AClientException {
         checkNotNullParam("request", request);
         PayloadAndHeaders payloadAndHeaders = applyInterceptors(DELETE_TASK_PUSH_NOTIFICATION_CONFIG_METHOD,
-                ProtoUtils.ToProto.deleteTaskPushNotificationConfigRequest(request), agentCard, context);
+                ProtoUtils.ToProto.deleteTaskPushNotificationConfigRequest(request), request.tenant(), agentCard, context);
 
         try {
             String httpResponseBody = sendPostRequest(agentInterface.url(), payloadAndHeaders, DELETE_TASK_PUSH_NOTIFICATION_CONFIG_METHOD);
@@ -293,7 +298,7 @@ public class JSONRPCTransport implements ClientTransport, AutoCloseable {
         checkNotNullParam("request", request);
         checkNotNullParam("eventConsumer", eventConsumer);
         checkNotNullParam("errorConsumer", errorConsumer);
-        PayloadAndHeaders payloadAndHeaders = applyInterceptors(SUBSCRIBE_TO_TASK_METHOD, ProtoUtils.ToProto.subscribeToTaskRequest(request), agentCard, context);
+        PayloadAndHeaders payloadAndHeaders = applyInterceptors(SUBSCRIBE_TO_TASK_METHOD, ProtoUtils.ToProto.subscribeToTaskRequest(request), request.tenant(), agentCard, context);
 
         AtomicReference<CompletableFuture<Void>> ref = new AtomicReference<>();
         String requestId = UUID.randomUUID().toString();
@@ -325,7 +330,7 @@ public class JSONRPCTransport implements ClientTransport, AutoCloseable {
     public AgentCard getExtendedAgentCard(GetExtendedAgentCardParams params, @Nullable ClientCallContext context) throws A2AClientException {
         try {
             PayloadAndHeaders payloadAndHeaders = applyInterceptors(GET_EXTENDED_AGENT_CARD_METHOD,
-                    ProtoUtils.ToProto.extendedAgentCard(params), agentCard, context);
+                    ProtoUtils.ToProto.extendedAgentCard(params), params.tenant(), agentCard, context);
 
             try {
                 String httpResponseBody = sendPostRequest(agentInterface.url(), payloadAndHeaders, GET_EXTENDED_AGENT_CARD_METHOD);
@@ -349,27 +354,26 @@ public class JSONRPCTransport implements ClientTransport, AutoCloseable {
         httpLifecycle.close();
     }
 
-    private PayloadAndHeaders applyInterceptors(String methodName, Object payload,
-                                                @Nullable AgentCard agentCard, @Nullable ClientCallContext clientCallContext) {
-        PayloadAndHeaders payloadAndHeaders = new PayloadAndHeaders(payload, getHttpHeaders(clientCallContext));
-        if (interceptors != null && ! interceptors.isEmpty()) {
-            for (ClientCallInterceptor interceptor : interceptors) {
-                payloadAndHeaders = interceptor.intercept(methodName, payloadAndHeaders.getPayload(),
-                        payloadAndHeaders.getHeaders(), agentCard, clientCallContext);
-            }
-        }
-        return payloadAndHeaders;
+    private PayloadAndHeaders applyInterceptors(String methodName, Message payload, @Nullable String requestTenant,
+            @Nullable AgentCard agentCard, @Nullable ClientCallContext context) {
+        return ClientRequestInterceptors.apply(ClientRequestInterceptors.Request.builder(methodName, payload.toBuilder(),
+                RequestTenant::setOnBuilder, RequestTenant::canonicalizeUnchanged)
+                .interceptors(interceptors).destination(agentInterface.url()).requestTenant(requestTenant)
+                .defaultTenant(agentInterface.tenant()).headers(getHttpHeaders(context)).agentCard(agentCard)
+                .context(context).build()).payloadAndHeaders();
     }
 
     private String sendPostRequest(String url, PayloadAndHeaders payloadAndHeaders, String method) throws IOException, InterruptedException, JsonProcessingException {
         String requestId = UUID.randomUUID().toString();
-        A2AHttpClient.PostBuilder builder = createPostBuilder(url, payloadAndHeaders, method, followRedirects, requestId);
+        A2AHttpClient.PostBuilder builder = createPostBuilder(url, payloadAndHeaders, method,
+                postRedirectPolicy.allows(payloadAndHeaders), requestId);
         A2AHttpResponse response = builder.post();
         if (!response.success()) {
             JsonRpcCorrelation.validateIfErrorEnvelope(response.body(), requestId);
             int status = response.status();
             String message = "Request failed with HTTP " + status;
-            throw new A2AClientException(message, new A2AClientHTTPError(status, message, response.body(), response.headers().toMap()));
+            throw postRedirectPolicy.explain(new A2AClientException(message,
+                    new A2AClientHTTPError(status, message, response.body(), response.headers().toMap())), status, payloadAndHeaders);
         }
         JsonRpcCorrelation.validate(response.body(), requestId);
         return response.body();
@@ -385,10 +389,8 @@ public class JSONRPCTransport implements ClientTransport, AutoCloseable {
                 .followRedirects(followRedirects)
                 .body(JSONRPCUtils.toJsonRPCRequest(requestId, method, InterceptorPayloads.cast(payloadAndHeaders.getPayload(), MessageOrBuilder.class)));
 
-        if (payloadAndHeaders.getHeaders() != null) {
-            for (Map.Entry<String, String> entry : payloadAndHeaders.getHeaders().entrySet()) {
-                postBuilder.addHeader(entry.getKey(), entry.getValue());
-            }
+        for (Map.Entry<String, String> entry : payloadAndHeaders.getHeaders().entrySet()) {
+            postBuilder.addHeader(entry.getKey(), entry.getValue());
         }
 
         return postBuilder;

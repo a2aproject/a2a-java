@@ -10,11 +10,18 @@ import org.jspecify.annotations.Nullable;
 public class JSONRPCTransportProvider implements ClientTransportProvider<JSONRPCTransport, JSONRPCTransportConfig> {
 
     @Override
+    public boolean supportsTenantRouting() {
+        return true;
+    }
+
+    @Override
     public JSONRPCTransport create(@Nullable JSONRPCTransportConfig clientTransportConfig, AgentCard agentCard, AgentInterface agentInterface) throws A2AClientException {
         JSONRPCTransportConfig config = clientTransportConfig == null ? new JSONRPCTransportConfig() : clientTransportConfig;
         try {
             return new JSONRPCTransport(config.getHttpClient(), agentCard, agentInterface,
-                    config.getInterceptors(), config.isFollowRedirects(), config.httpClientConfiguration());
+                    config.getInterceptors(),
+                    config.createPostRedirectPolicy(),
+                    config.httpClientConfiguration());
         } catch (IllegalArgumentException e) {
             throw new A2AClientException("Invalid HTTP transport endpoint", e);
         }
