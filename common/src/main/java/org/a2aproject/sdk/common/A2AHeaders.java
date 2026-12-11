@@ -18,6 +18,11 @@ public final class A2AHeaders {
     public static final String A2A_EXTENSIONS = "A2A-Extensions";
 
     /**
+     * HTTP header name for a client-supplied request identifier.
+     */
+    public static final String X_REQUEST_ID = "X-Request-Id";
+
+    /**
      * HTTP header name for a push notification token.
      */
     public static final String X_A2A_NOTIFICATION_TOKEN = "X-A2A-Notification-Token";

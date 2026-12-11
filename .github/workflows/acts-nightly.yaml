@@ -47,6 +47,18 @@ jobs:
           cache-from: type=gha,scope=itk_service
           cache-to: type=gha,mode=max,scope=itk_service
 
+      - name: Cache ITK Maven repositories
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          # Third-party dependencies only: the SDK's own snapshots are rebuilt
+          # by every run.
+          path: |
+            ~/.cache/a2a-itk-launcher/maven-repos
+            !~/.cache/a2a-itk-launcher/maven-repos/*/org/a2aproject
+          key: itk-maven-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            itk-maven-${{ runner.os }}-
+
       - name: Run Nightly ACTS Conformance
         run: bash run_itk.sh
         working-directory: itk
@@ -73,7 +85,7 @@ jobs:
           retention-days: 30
 
       - name: Upload ACTS Results to Rolling Release
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
           # The conformance counterpart of `itk_java.json`, on the same
           # permanent tag: `process_acts_results.py` fetches

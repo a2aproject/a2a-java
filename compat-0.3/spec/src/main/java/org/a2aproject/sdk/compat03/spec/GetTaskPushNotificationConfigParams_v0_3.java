@@ -3,7 +3,6 @@ package org.a2aproject.sdk.compat03.spec;
 import java.util.Map;
 
 
-import org.a2aproject.sdk.util.Assert;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -12,7 +11,10 @@ import org.jspecify.annotations.Nullable;
 public record GetTaskPushNotificationConfigParams_v0_3(String id, @Nullable String pushNotificationConfigId, @Nullable Map<String, Object> metadata) {
 
     public GetTaskPushNotificationConfigParams_v0_3 {
-        Assert.checkNotNullParam("id", id);
+        ResourceIdValidation_v0_3.check("taskId", id);
+        if (pushNotificationConfigId != null && !pushNotificationConfigId.isEmpty()) {
+            ResourceIdValidation_v0_3.check("pushNotificationConfigId", pushNotificationConfigId);
+        }
     }
 
     public GetTaskPushNotificationConfigParams_v0_3(String id) {

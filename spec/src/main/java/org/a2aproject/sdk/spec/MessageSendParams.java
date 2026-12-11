@@ -1,9 +1,9 @@
 package org.a2aproject.sdk.spec;
 
 import java.util.Map;
+import org.a2aproject.sdk.spec.util.CollectionCopies;
 
 import org.a2aproject.sdk.util.Assert;
-import org.a2aproject.sdk.spec.util.CollectionCopies;
 import org.a2aproject.sdk.spec.util.Utils;
 import org.jspecify.annotations.Nullable;
 
@@ -37,7 +37,7 @@ public record MessageSendParams(Message message, @Nullable MessageSendConfigurat
      */
     public MessageSendParams {
         Assert.checkNotNullParam("message", message);
-        Utils.validateTenant(tenant);
+        Utils.canonicalizeTenant(tenant);
         metadata = CollectionCopies.unmodifiableNullableShallowMap(metadata);
     }
 
@@ -133,7 +133,7 @@ public record MessageSendParams(Message message, @Nullable MessageSendConfigurat
             return new MessageSendParams(
                     Assert.checkNotNullParam("message", message),
                     configuration,
-                    metadata,
+                    CollectionCopies.unmodifiableNullableShallowMap(metadata),
                     tenant);
         }
     }

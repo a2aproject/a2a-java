@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallContext;
 import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallInterceptor;
@@ -15,11 +17,13 @@ import org.a2aproject.sdk.spec.AgentCapabilities;
 import org.a2aproject.sdk.spec.AgentCard;
 import org.a2aproject.sdk.spec.AgentInterface;
 import org.a2aproject.sdk.spec.HTTPAuthSecurityScheme;
+import org.a2aproject.sdk.spec.MutualTLSSecurityScheme;
 import org.a2aproject.sdk.spec.OAuth2SecurityScheme;
 import org.a2aproject.sdk.spec.OAuthFlows;
 import org.a2aproject.sdk.spec.OpenIdConnectSecurityScheme;
 import org.a2aproject.sdk.spec.SecurityRequirement;
 import org.a2aproject.sdk.spec.SecurityScheme;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -45,7 +49,7 @@ public class AuthInterceptorTest {
 
         @Override
         public PayloadAndHeaders intercept(String methodName, Object payload, Map<String, String> headers,
-                                           AgentCard agentCard, ClientCallContext clientCallContext) {
+                                           AgentCard agentCard, ClientCallContext clientCallContext, @Nullable String tenant) {
             Map<String, String> updatedHeaders = new HashMap<>(headers);
             updatedHeaders.put(headerName, headerValue);
             return new PayloadAndHeaders(payload, updatedHeaders);
@@ -172,7 +176,7 @@ public class AuthInterceptorTest {
                 requestPayload,
                 headers,
                 agentCard,
-                context
+                context, null
         );
 
         assertEquals(requestPayload, result.getPayload());
@@ -206,7 +210,7 @@ public class AuthInterceptorTest {
                 requestPayload,
                 headers,
                 agentCard,
-                context
+                context, null
         );
 
         assertEquals(requestPayload, result.getPayload());
@@ -240,7 +244,7 @@ public class AuthInterceptorTest {
                 requestPayload,
                 headers,
                 agentCard,
-                context
+                context, null
         );
 
         assertEquals(requestPayload, result.getPayload());
@@ -319,7 +323,7 @@ public class AuthInterceptorTest {
                 requestPayload,
                 headers,
                 agentCard,
-                context
+                context, null
         );
 
         assertEquals(requestPayload, result.getPayload());
@@ -336,7 +340,7 @@ public class AuthInterceptorTest {
                 requestPayload,
                 headers,
                 null, // no agent card
-                new ClientCallContext(Map.of(), Map.of())
+                new ClientCallContext(Map.of(), Map.of()), null
         );
 
         // should be unchanged
@@ -388,7 +392,7 @@ public class AuthInterceptorTest {
                 payload,
                 headers,
                 null,
-                null
+                null, null
         );
 
         assertEquals(payload, result.getPayload());
@@ -426,7 +430,7 @@ public class AuthInterceptorTest {
             requestPayload,
             headers,
             agentCard,
-            context
+            context, null
         );
 
         assertEquals(requestPayload, result.getPayload());
@@ -448,7 +452,7 @@ public class AuthInterceptorTest {
             requestPayload,
             headers,
             agentCard,
-            context
+            context, null
         );
 
         assertEquals(requestPayload, result.getPayload());
@@ -479,7 +483,7 @@ public class AuthInterceptorTest {
             requestPayload,
             headers,
             agentCard,
-            context
+            context, null
         );
 
         assertEquals(requestPayload, result.getPayload());
@@ -502,5 +506,158 @@ public class AuthInterceptorTest {
             .securityRequirements(List.of(SecurityRequirement.builder().scheme(schemeName, List.of()).build()))
             .securitySchemes(Map.of(schemeName, securityScheme))
             .build();
+    }
+
+    @Test
+    void requiresEverySchemeInAnAlternative() {
+        var card = AgentCard.builder().name("agent").description("agent").version("1")
+                .supportedInterfaces(List.of(new AgentInterface("JSONRPC", "http://agent")))
+                .capabilities(AgentCapabilities.builder().build()).defaultInputModes(List.of("text"))
+                .defaultOutputModes(List.of("text")).skills(List.of())
+                .securityRequirements(List.of(SecurityRequirement.builder().scheme("bearer", List.of()).scheme("key", List.of()).build()))
+                .securitySchemes(Map.of("bearer", new HTTPAuthSecurityScheme(null, "bearer", "Bearer"),
+                        "key", new APIKeySecurityScheme(APIKeySecurityScheme.Location.HEADER, "X-API-Key", "key"))).build();
+        var context = new ClientCallContext(Map.of("sessionId", "session"), Map.of());
+        credentialStore.setCredential("session", "bearer", "token");
+        assertEquals(Map.of(), authInterceptor.intercept("SendMessage", Map.of(), Map.of(), card, context, null).getHeaders());
+        credentialStore.setCredential("session", "key", "api-key");
+        assertEquals(Map.of("Authorization", "Bearer token", "X-API-Key", "api-key"),
+                authInterceptor.intercept("SendMessage", Map.of(), Map.of(), card, context, null).getHeaders());
+    }
+
+    @Test
+    void firstAnonymousAlternativeTakesPrecedenceOverAvailableCredentials() {
+        var card = AgentCard.builder().name("agent").description("agent").version("1")
+                .supportedInterfaces(List.of(new AgentInterface("JSONRPC", "http://agent")))
+                .capabilities(AgentCapabilities.builder().build()).defaultInputModes(List.of("text"))
+                .defaultOutputModes(List.of("text")).skills(List.of())
+                .securityRequirements(List.of(new SecurityRequirement(Map.of()),
+                        SecurityRequirement.builder().scheme("bearer", List.of()).build()))
+                .securitySchemes(Map.of("bearer", new HTTPAuthSecurityScheme(null, "bearer", "Bearer"))).build();
+        var calls = new AtomicInteger();
+        var auth = new AuthInterceptor((scheme, context) -> {
+            calls.incrementAndGet();
+            return "token";
+        });
+        assertEquals(Map.of(), auth.intercept("SendMessage", Map.of(), Map.of(), card, null, null).getHeaders());
+        assertEquals(0, calls.get());
+    }
+
+    @Test
+    void anonymousAlternativeWorksWithoutSecuritySchemes() {
+        var card = AgentCard.builder().name("agent").description("agent").version("1")
+                .supportedInterfaces(List.of(new AgentInterface("JSONRPC", "http://agent")))
+                .capabilities(AgentCapabilities.builder().build()).defaultInputModes(List.of("text"))
+                .defaultOutputModes(List.of("text")).skills(List.of())
+                .securityRequirements(List.of(SecurityRequirement.builder().scheme("missing", List.of()).build(),
+                        new SecurityRequirement(Map.of())))
+                .build();
+        assertNull(card.securitySchemes());
+        assertEquals(Map.of(), authInterceptor.intercept("SendMessage", Map.of(), Map.of(), card, null, null).getHeaders());
+    }
+
+    @Test
+    void selectsAnAlternativeAndRejectsConflictingHeaders() {
+        var context = new ClientCallContext(Map.of("sessionId", "session"), Map.of());
+        credentialStore.setCredential("session", "bearer", "token");
+        credentialStore.setCredential("session", "basic", "basic-token");
+        var alternate = AgentCard.builder().name("agent").description("agent").version("1")
+                .supportedInterfaces(List.of(new AgentInterface("JSONRPC", "http://agent")))
+                .capabilities(AgentCapabilities.builder().build()).defaultInputModes(List.of("text"))
+                .defaultOutputModes(List.of("text")).skills(List.of()) .securityRequirements(List.of(SecurityRequirement.builder().scheme("missing", List.of()).build(), SecurityRequirement.builder().scheme("bearer", List.of()).build())) .securitySchemes(Map.of("bearer", new HTTPAuthSecurityScheme(null, "bearer", "Bearer"),
+                        "basic", new HTTPAuthSecurityScheme(null, "basic", "Basic"))).build();
+        assertEquals(Map.of("Authorization", "Bearer token"), authInterceptor.intercept("SendMessage", Map.of(), Map.of(), alternate, context, null).getHeaders());
+        assertEquals(Map.of("Authorization", "Bearer token", "other", "value"),
+                authInterceptor.intercept("SendMessage", Map.of(),
+                        Map.of("authorization", "old", "AUTHORIZATION", "older", "other", "value"), alternate, context, null).getHeaders());
+        var conflict = AgentCard.builder().name("agent").description("agent").version("1")
+                .supportedInterfaces(List.of(new AgentInterface("JSONRPC", "http://agent")))
+                .capabilities(AgentCapabilities.builder().build()).defaultInputModes(List.of("text"))
+                .defaultOutputModes(List.of("text")).skills(List.of()) .securityRequirements(List.of(SecurityRequirement.builder().scheme("bearer", List.of()).scheme("basic", List.of()).build())) .securitySchemes(Map.of("bearer", new HTTPAuthSecurityScheme(null, "bearer", "Bearer"),
+                        "basic", new HTTPAuthSecurityScheme(null, "basic", "Basic"))).build();
+        assertEquals(Map.of(), authInterceptor.intercept("SendMessage", Map.of(), Map.of(), conflict, context, null).getHeaders());
+    }
+
+    @Test
+    void injectsHeaderCredentialAlongsideConfiguredMutualTls() {
+        var card = securedCard(List.of(SecurityRequirement.builder().scheme("mtls", List.of()).scheme("bearer", List.of()).build()),
+                Map.of("mtls", new MutualTLSSecurityScheme("client certificate"),
+                        "bearer", new HTTPAuthSecurityScheme(null, "bearer", "Bearer")));
+        var context = new ClientCallContext(Map.of("sessionId", "session"), Map.of());
+        var mutualTls = AuthInterceptor.builder(credentialStore).mutualTlsConfigured(true).build();
+        assertEquals(Map.of(), mutualTls.intercept("SendMessage", Map.of(), Map.of(), card, context, null).getHeaders());
+        credentialStore.setCredential("session", "bearer", "token");
+        assertEquals(Map.of("Authorization", "Bearer token"),
+                mutualTls.intercept("SendMessage", Map.of(), Map.of(), card, context, null).getHeaders());
+        assertEquals(Map.of(), authInterceptor.intercept("SendMessage", Map.of(), Map.of(), card, context, null).getHeaders());
+    }
+
+    @Test
+    void mutualTlsAlternativeIsSelectedOnlyWhenConfigured() {
+        var card = securedCard(List.of(SecurityRequirement.builder().scheme("mtls", List.of()).build(),
+                        SecurityRequirement.builder().scheme("bearer", List.of()).build()),
+                Map.of("mtls", new MutualTLSSecurityScheme("client certificate"),
+                        "bearer", new HTTPAuthSecurityScheme(null, "bearer", "Bearer")));
+        var context = new ClientCallContext(Map.of("sessionId", "session"), Map.of());
+        credentialStore.setCredential("session", "bearer", "token");
+        assertEquals(Map.of("Authorization", "Bearer token"),
+                authInterceptor.intercept("SendMessage", Map.of(), Map.of(), card, context, null).getHeaders());
+        assertEquals(Map.of(), AuthInterceptor.builder(credentialStore).mutualTlsConfigured(true).build()
+                .intercept("SendMessage", Map.of(), Map.of(), card, context, null).getHeaders());
+    }
+
+    @Test
+    void additionalApiKeyHeadersExtendTheDefaults() {
+        var context = new ClientCallContext(Map.of("sessionId", "session"), Map.of());
+        credentialStore.setCredential("session", "key", "api-key");
+        var custom = securedCard(List.of(SecurityRequirement.builder().scheme("key", List.of()).build()),
+                Map.of("key", new APIKeySecurityScheme(APIKeySecurityScheme.Location.HEADER, "X-Custom-Key", "key")));
+        var standard = securedCard(List.of(SecurityRequirement.builder().scheme("key", List.of()).build()),
+                Map.of("key", new APIKeySecurityScheme(APIKeySecurityScheme.Location.HEADER, "X-API-Key", "key")));
+        var auth = AuthInterceptor.builder(credentialStore).additionalApiKeyHeaders(Set.of("x-custom-KEY")).build();
+        assertEquals(Map.of(), authInterceptor.intercept("SendMessage", Map.of(), Map.of(), custom, context, null).getHeaders());
+        assertEquals(Map.of("X-Custom-Key", "api-key"),
+                auth.intercept("SendMessage", Map.of(), Map.of(), custom, context, null).getHeaders());
+        assertEquals(Map.of("X-API-Key", "api-key"),
+                auth.intercept("SendMessage", Map.of(), Map.of(), standard, context, null).getHeaders());
+    }
+
+    @Test
+    void subclassDecidesWhichSchemesAreSatisfiedExternally() {
+        var card = securedCard(List.of(SecurityRequirement.builder().scheme("mtls", List.of()).build(),
+                        SecurityRequirement.builder().scheme("query", List.of()).scheme("bearer", List.of()).build()),
+                Map.of("mtls", new MutualTLSSecurityScheme("client certificate"),
+                        "query", new APIKeySecurityScheme(APIKeySecurityScheme.Location.QUERY, "key", "key"),
+                        "bearer", new HTTPAuthSecurityScheme(null, "bearer", "Bearer")));
+        var context = new ClientCallContext(Map.of("sessionId", "session"), Map.of());
+        credentialStore.setCredential("session", "bearer", "token");
+        var auth = new AuthInterceptor(credentialStore) {
+            @Override
+            protected boolean isSatisfiedExternally(String schemeName, SecurityScheme scheme,
+                    @Nullable ClientCallContext clientCallContext, @Nullable String tenant) {
+                return "query".equals(schemeName);
+            }
+        };
+        assertEquals(Map.of("Authorization", "Bearer token"),
+                auth.intercept("SendMessage", Map.of(), Map.of(), card, context, null).getHeaders());
+    }
+
+    @Test
+    void schemeNotSatisfiedExternallyStillRejectsTheAlternative() {
+        var card = securedCard(List.of(SecurityRequirement.builder().scheme("query", List.of()).scheme("bearer", List.of()).build()),
+                Map.of("query", new APIKeySecurityScheme(APIKeySecurityScheme.Location.QUERY, "key", "key"),
+                        "bearer", new HTTPAuthSecurityScheme(null, "bearer", "Bearer")));
+        var context = new ClientCallContext(Map.of("sessionId", "session"), Map.of());
+        credentialStore.setCredential("session", "bearer", "token");
+        credentialStore.setCredential("session", "query", "api-key");
+        assertEquals(Map.of(), authInterceptor.intercept("SendMessage", Map.of(), Map.of(), card, context, null).getHeaders());
+    }
+
+    private static AgentCard securedCard(List<SecurityRequirement> requirements, Map<String, SecurityScheme> schemes) {
+        return AgentCard.builder().name("agent").description("agent").version("1")
+                .supportedInterfaces(List.of(new AgentInterface("JSONRPC", "http://agent")))
+                .capabilities(AgentCapabilities.builder().build()).defaultInputModes(List.of("text"))
+                .defaultOutputModes(List.of("text")).skills(List.of())
+                .securityRequirements(requirements).securitySchemes(schemes).build();
     }
 }

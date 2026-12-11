@@ -2,7 +2,6 @@ package org.a2aproject.sdk.spec;
 
 import java.util.Map;
 
-import org.a2aproject.sdk.util.Assert;
 import org.a2aproject.sdk.spec.util.CollectionCopies;
 import org.a2aproject.sdk.spec.util.Utils;
 import org.jspecify.annotations.Nullable;
@@ -28,8 +27,8 @@ public record CancelTaskParams(String id, @Nullable String tenant, Map<String, O
      * @param tenant the tenant identifier
      */
     public CancelTaskParams {
-        Assert.checkNotNullParam("id", id);
-        Utils.validateTenant(tenant);
+        ResourceIdValidation.check("taskId", id);
+        Utils.canonicalizeTenant(tenant);
         metadata = CollectionCopies.unmodifiableShallowMap(metadata);
     }
 
@@ -106,7 +105,7 @@ public record CancelTaskParams(String id, @Nullable String tenant, Map<String, O
          */
         public CancelTaskParams build() {
             return new CancelTaskParams(
-                Assert.checkNotNullParam("id", id),
+                ResourceIdValidation.check("taskId", id),
                 tenant,
                 metadata
             );

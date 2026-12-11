@@ -6,15 +6,12 @@ import static java.net.HttpURLConnection.HTTP_OK;
 import static java.net.HttpURLConnection.HTTP_UNAUTHORIZED;
 
 import io.vertx.core.AsyncResult;
-import io.vertx.core.Future;
-import io.vertx.core.Handler;
 import io.vertx.core.Vertx;
 import io.vertx.core.buffer.Buffer;
 import io.vertx.core.http.HttpClient;
 import io.vertx.core.http.HttpClientOptions;
 import io.vertx.core.http.HttpMethod;
 import io.vertx.core.http.RequestOptions;
-import io.vertx.core.streams.WriteStream;
 import io.vertx.ext.web.client.HttpRequest;
 import io.vertx.ext.web.client.HttpResponse;
 import io.vertx.ext.web.client.WebClient;
@@ -186,15 +183,17 @@ public class VertxA2AHttpClient implements A2AHttpClient, AutoCloseable {
     }
 
     private VertxA2AHttpClient(Vertx vertx, boolean ownsVertx, RedirectHeaderPolicy redirectHeaderPolicy) {
+        this(vertx, ownsVertx, redirectHeaderPolicy, new HttpClientOptions().setKeepAlive(true));
+    }
+
+    VertxA2AHttpClient(Vertx vertx, boolean ownsVertx, RedirectHeaderPolicy redirectHeaderPolicy,
+            HttpClientOptions options) {
         this.vertx = Assert.checkNotNullParam("vertx", vertx);
         this.ownsVertx = ownsVertx;
         this.redirectHeaderPolicy = Assert.checkNotNullParam("redirectHeaderPolicy", redirectHeaderPolicy);
-        WebClientOptions options = new WebClientOptions()
-                .setFollowRedirects(false)
-                .setKeepAlive(true);
-        this.webClient = WebClient.create(vertx, options);
-        this.httpClient = vertx.createHttpClient(new HttpClientOptions().setKeepAlive(true));
-       LOGGER.fine("Vert.x client is ready.");
+        this.webClient = WebClient.create(vertx, new WebClientOptions(options).setFollowRedirects(false));
+        this.httpClient = vertx.createHttpClient(options);
+        LOGGER.fine("Vert.x client is ready.");
     }
 
     private static ManagedVertx createVertx() {
@@ -337,9 +336,9 @@ public class VertxA2AHttpClient implements A2AHttpClient, AutoCloseable {
 
         // Send with or without body
         if (bodyBuffer != null) {
-            request.sendBuffer(bodyBuffer, ar -> handleResponse(ar, responseRef, errorRef, latch));
+            request.sendBuffer(bodyBuffer).onComplete(ar -> handleResponse(ar, responseRef, errorRef, latch));
         } else {
-            request.send(ar -> handleResponse(ar, responseRef, errorRef, latch));
+            request.send().onComplete(ar -> handleResponse(ar, responseRef, errorRef, latch));
         }
 
         latch.await();
@@ -689,86 +688,6 @@ public class VertxA2AHttpClient implements A2AHttpClient, AutoCloseable {
         @Override
         public A2AHttpResponse delete() throws IOException, InterruptedException {
             return executeSyncRequest(webClient.deleteAbs(url), headers, null);
-        }
-    }
-
-    /**
-     * A {@link WriteStream} that handles plain (non-SSE) response bodies, e.g. JSON error
-     * responses returned when the stream never opens. Accumulates all bytes and emits the
-     * entire body as a single {@link ServerSentEvent} on {@link #end} so that multi-line or
-     * pretty-printed JSON is delivered as one parseable unit to the SSEEventListener.
-     *
-     * <p>A hard cap of {@value #MAX_BUFFER_BYTES} bytes is enforced on the internal buffer
-     * to prevent Denial-of-Service via {@link OutOfMemoryError} for arbitrarily large inputs.
-     */
-    private static class PlainBodyWriteStream implements WriteStream<Buffer> {
-        /** Maximum number of raw bytes that may be buffered before further writes are rejected. */
-        private static final int MAX_BUFFER_BYTES = 1024 * 1024; // 1 MB
-
-        private final Consumer<ServerSentEvent> messageConsumer;
-        private Buffer rawBuffer = Buffer.buffer();
-        private @Nullable Handler<Throwable> exceptionHandler;
-
-        PlainBodyWriteStream(Consumer<ServerSentEvent> messageConsumer) {
-            this.messageConsumer = messageConsumer;
-        }
-
-        @Override
-        public Future<Void> write(Buffer data) {
-            if (rawBuffer.length() + data.length() > MAX_BUFFER_BYTES) {
-                IllegalStateException ex = new IllegalStateException(
-                        "Response body exceeded maximum allowed size of " + MAX_BUFFER_BYTES + " bytes");
-                Handler<Throwable> eh = exceptionHandler;
-                if (eh != null) {
-                    eh.handle(ex);
-                }
-                return Future.failedFuture(ex);
-            }
-            rawBuffer.appendBuffer(data);
-            return Future.succeededFuture();
-        }
-
-        @Override
-        public void write(Buffer data, Handler<AsyncResult<Void>> handler) {
-            Future<Void> result = write(data);
-            if (handler != null) {
-                handler.handle(result);
-            }
-        }
-
-        @Override
-        public void end(Handler<AsyncResult<Void>> handler) {
-            if (rawBuffer.length() > 0) {
-                String body = rawBuffer.toString(StandardCharsets.UTF_8).trim();
-                rawBuffer = Buffer.buffer();
-                if (!body.isEmpty()) {
-                    messageConsumer.accept(new ServerSentEvent(body));
-                }
-            }
-            if (handler != null) {
-                handler.handle(Future.succeededFuture());
-            }
-        }
-
-        @Override
-        public WriteStream<Buffer> exceptionHandler(@Nullable Handler<Throwable> handler) {
-            this.exceptionHandler = handler;
-            return this;
-        }
-
-        @Override
-        public WriteStream<Buffer> setWriteQueueMaxSize(int maxSize) {
-            return this;
-        }
-
-        @Override
-        public boolean writeQueueFull() {
-            return false;
-        }
-
-        @Override
-        public WriteStream<Buffer> drainHandler(@Nullable Handler<Void> handler) {
-            return this;
         }
     }
 

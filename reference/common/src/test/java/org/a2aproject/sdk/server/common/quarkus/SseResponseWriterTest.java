@@ -17,7 +17,7 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 
 import io.smallrye.mutiny.Multi;
-import io.vertx.core.AsyncResult;
+import io.vertx.core.Future;
 import io.vertx.core.Handler;
 import io.vertx.core.MultiMap;
 import io.vertx.core.buffer.Buffer;
@@ -61,7 +61,7 @@ class SseResponseWriterTest {
     void emptyStream_callsEndWithoutAnyWrite() {
         SseResponseWriter.writeSseStrings(Multi.createFrom().empty(), rc, context, null);
 
-        verify(response, never()).write(any(Buffer.class), any());
+        verify(response, never()).write(any(Buffer.class));
         verify(response).end();
     }
 
@@ -71,7 +71,7 @@ class SseResponseWriterTest {
 
         SseResponseWriter.writeSseStrings(Multi.createFrom().item("data: hello\n\n"), rc, context, null);
 
-        verify(response, times(1)).write(any(Buffer.class), any());
+        verify(response, times(1)).write(any(Buffer.class));
         verify(response).end();
         // First (and only) write must contain the SSE kickstart comment
         assertTrue(written.get(0).toString().contains(": SSE stream started"),
@@ -88,7 +88,7 @@ class SseResponseWriterTest {
                 Multi.createFrom().items("data: first\n\n", "data: second\n\n"),
                 rc, context, null);
 
-        verify(response, times(2)).write(any(Buffer.class), any());
+        verify(response, times(2)).write(any(Buffer.class));
         assertTrue(written.get(0).toString().contains(": SSE stream started"),
                 "First write should include SSE kickstart comment");
         assertFalse(written.get(1).toString().contains(": SSE stream started"),
@@ -145,48 +145,23 @@ class SseResponseWriterTest {
 
     // --- helpers ---
 
-    /** Configures the response mock to invoke write callbacks with a successful result. */
+    /** Configures the response mock to complete writes successfully. */
     private void successfulWrite() {
-        doAnswer(inv -> {
-            AsyncResult<Void> ok = successResult();
-            inv.<Handler<AsyncResult<Void>>>getArgument(1).handle(ok);
-            return response;
-        }).when(response).write(any(Buffer.class), any());
+        when(response.write(any(Buffer.class))).thenReturn(Future.succeededFuture());
     }
 
-    /** Configures the response mock to invoke write callbacks with a failure. */
+    /** Configures the response mock to fail writes. */
     private void failingWrite(Throwable cause) {
-        doAnswer(inv -> {
-            AsyncResult<Void> fail = failResult(cause);
-            inv.<Handler<AsyncResult<Void>>>getArgument(1).handle(fail);
-            return response;
-        }).when(response).write(any(Buffer.class), any());
+        when(response.write(any(Buffer.class))).thenReturn(Future.failedFuture(cause));
     }
 
-    /** Captures every Buffer passed to response.write() and still invokes the success callback. */
+    /** Captures every Buffer passed to response.write() and completes the write successfully. */
     private List<Buffer> captureWrites() {
         List<Buffer> written = new ArrayList<>();
         doAnswer(inv -> {
             written.add(inv.getArgument(0));
-            AsyncResult<Void> ok = successResult();
-            inv.<Handler<AsyncResult<Void>>>getArgument(1).handle(ok);
-            return response;
-        }).when(response).write(any(Buffer.class), any());
+            return Future.succeededFuture();
+        }).when(response).write(any(Buffer.class));
         return written;
-    }
-
-    @SuppressWarnings("unchecked")
-    private static AsyncResult<Void> successResult() {
-        AsyncResult<Void> r = mock(AsyncResult.class);
-        when(r.failed()).thenReturn(false);
-        return r;
-    }
-
-    @SuppressWarnings("unchecked")
-    private static AsyncResult<Void> failResult(Throwable cause) {
-        AsyncResult<Void> r = mock(AsyncResult.class);
-        when(r.failed()).thenReturn(true);
-        when(r.cause()).thenReturn(cause);
-        return r;
     }
 }

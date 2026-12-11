@@ -3,7 +3,7 @@ package org.a2aproject.sdk.client.transport.jsonrpc;
 import org.a2aproject.sdk.client.http.A2AHttpClient;
 import org.a2aproject.sdk.client.http.A2AHttpClientConfiguration;
 import org.a2aproject.sdk.client.http.A2AHttpClientFactory;
-import org.a2aproject.sdk.client.transport.spi.ClientTransportConfigBuilder;
+import org.a2aproject.sdk.client.transport.spi.HttpTransportConfigBuilder;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -63,11 +63,10 @@ import org.jspecify.annotations.Nullable;
  * @see A2AHttpClient
  * @see org.a2aproject.sdk.client.http.JdkA2AHttpClient
  */
-public class JSONRPCTransportConfigBuilder extends ClientTransportConfigBuilder<JSONRPCTransportConfig, JSONRPCTransportConfigBuilder> {
+public class JSONRPCTransportConfigBuilder extends HttpTransportConfigBuilder<JSONRPCTransportConfig, JSONRPCTransportConfigBuilder> {
 
     private @Nullable A2AHttpClient httpClient;
     private A2AHttpClientConfiguration httpClientConfiguration = A2AHttpClientConfiguration.DEFAULT;
-    private boolean followRedirects;
 
     /**
      * Set the HTTP client to use for JSON-RPC requests.
@@ -101,7 +100,7 @@ public class JSONRPCTransportConfigBuilder extends ClientTransportConfigBuilder<
         return this;
     }
 
-    /** Sets the configuration used when this builder creates the HTTP client. */
+    /** Sets the configuration used when the transport creates its default HTTP client. */
     public JSONRPCTransportConfigBuilder httpClientConfiguration(A2AHttpClientConfiguration httpClientConfiguration) {
         this.httpClientConfiguration = org.a2aproject.sdk.util.Assert.checkNotNullParam(
                 "httpClientConfiguration", httpClientConfiguration);
@@ -109,38 +108,28 @@ public class JSONRPCTransportConfigBuilder extends ClientTransportConfigBuilder<
     }
 
     /**
-     * Enables explicit, one-hop redirect following for non-streaming POST requests.
-     *
-     * <p>Disabled by default. The configured {@link A2AHttpClient} remains responsible for
-     * applying its redirect-header policy. When using {@code JdkA2AHttpClient} with a supplied
-     * JDK client, that JDK client must have native redirects disabled.
-     *
-     * <p>Streaming SSE requests are never redirected.
-     *
-     * @param followRedirects whether non-streaming POST requests may follow a redirect
-     * @return this builder for method chaining
+     * {@inheritDoc}
+     * <p>
+     * Overridden to keep the {@code JSONRPCTransportConfigBuilder} return type in the method descriptor,
+     * for binary compatibility.
      */
+    @Override
     public JSONRPCTransportConfigBuilder followRedirects(boolean followRedirects) {
-        this.followRedirects = followRedirects;
-        return this;
+        return super.followRedirects(followRedirects);
     }
 
     /**
      * Build the JSON-RPC transport configuration.
      * <p>
-     * If no HTTP client was configured, one is auto-selected via {@link A2AHttpClientFactory}.
+     * If no HTTP client was configured, the transport selects one via {@link A2AHttpClientFactory}.
      * Any configured interceptors are transferred to the configuration.
      *
      * @return the configured JSON-RPC transport configuration
      */
     @Override
     public JSONRPCTransportConfig build() {
-        // No HTTP client provided, use factory to get best available implementation
-        if (httpClient == null) {
-            httpClient = A2AHttpClientFactory.create(httpClientConfiguration);
-        }
-
-        JSONRPCTransportConfig config = new JSONRPCTransportConfig(httpClient, followRedirects);
+        JSONRPCTransportConfig config = new JSONRPCTransportConfig(httpClient, followRedirects, redirectAllowedHeaders,
+                httpClientConfiguration);
         config.setInterceptors(this.interceptors);
         return config;
     }

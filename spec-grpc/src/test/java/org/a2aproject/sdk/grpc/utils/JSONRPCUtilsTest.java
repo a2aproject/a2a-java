@@ -297,6 +297,17 @@ public class JSONRPCUtilsTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"", ".", "..", "a/b"})
+    void invalidTaskIdIsReportedAsInvalidParamsWithRequestId(String taskId) {
+        String request = """
+                {"jsonrpc":"2.0","id":"request-1","method":"GetTask","params":{"id":"%s"}}
+                """.formatted(taskId);
+        InvalidParamsJsonMappingException error = assertThrows(InvalidParamsJsonMappingException.class,
+                () -> JSONRPCUtils.parseRequestBody(request, null));
+        assertEquals("request-1", error.getId());
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {
         GET_TASK_METHOD, CANCEL_TASK_METHOD, LIST_TASK_METHOD, SET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD,
         GET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD, SEND_MESSAGE_METHOD, LIST_TASK_PUSH_NOTIFICATION_CONFIG_METHOD,

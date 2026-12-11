@@ -2,7 +2,6 @@ package org.a2aproject.sdk.spec;
 
 
 
-import org.a2aproject.sdk.util.Assert;
 import org.a2aproject.sdk.spec.util.Utils;
 import org.jspecify.annotations.Nullable;
 
@@ -29,8 +28,11 @@ public record GetTaskPushNotificationConfigParams(String taskId, @Nullable Strin
      * @throws IllegalArgumentException if taskId is null
      */
     public GetTaskPushNotificationConfigParams {
-        Assert.checkNotNullParam("taskId", taskId);
-        Utils.validateTenant(tenant);
+        ResourceIdValidation.check("taskId", taskId);
+        if (id != null && !id.isEmpty()) {
+            ResourceIdValidation.check("configId", id);
+        }
+        Utils.canonicalizeTenant(tenant);
     }
 
     /**
@@ -115,7 +117,7 @@ public record GetTaskPushNotificationConfigParams(String taskId, @Nullable Strin
          */
         public GetTaskPushNotificationConfigParams build() {
             return new GetTaskPushNotificationConfigParams(
-                    Assert.checkNotNullParam("taskId", taskId),
+                    ResourceIdValidation.check("taskId", taskId),
                     id,
                     tenant);
         }

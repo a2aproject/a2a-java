@@ -12,6 +12,8 @@ import org.a2aproject.sdk.client.http.A2AHttpHeaders;
 import org.a2aproject.sdk.client.http.A2AHttpResponse;
 import org.a2aproject.sdk.spec.A2AClientException;
 import org.a2aproject.sdk.spec.A2AClientHTTPError;
+import org.a2aproject.sdk.spec.InvalidParamsError;
+import org.a2aproject.sdk.spec.TaskNotCancelableError;
 import org.a2aproject.sdk.spec.TaskNotFoundError;
 import org.junit.jupiter.api.Test;
 
@@ -58,6 +60,34 @@ public class RestErrorMapperTest {
         A2AClientException ex = RestErrorMapper.mapRestError(body, 404, Map.of());
 
         assertInstanceOf(TaskNotFoundError.class, ex.getCause());
+    }
+
+    @Test
+    public void testErrorInfoAfterAnotherDetailIsRecognized() {
+        // The spec recommends google.rpc.BadRequest for validation errors and doesn't fix the order of the details
+        String body = "{\"error\": {\"code\": 400, \"status\": \"INVALID_ARGUMENT\", \"message\": \"Invalid params\", " +
+                "\"details\": [" +
+                "{\"@type\": \"type.googleapis.com/google.rpc.BadRequest\", " +
+                "\"fieldViolations\": [{\"field\": \"message.parts\", \"description\": \"must not be empty\"}]}, " +
+                "{\"@type\": \"type.googleapis.com/google.rpc.ErrorInfo\", \"reason\": \"INVALID_PARAMS\", " +
+                "\"domain\": \"a2a-protocol.org\", \"metadata\": {\"field\": \"message.parts\"}}]}}";
+        A2AClientException ex = RestErrorMapper.mapRestError(body, 400, Map.of());
+
+        InvalidParamsError error = assertInstanceOf(InvalidParamsError.class, ex.getCause());
+        assertEquals(Map.of("field", "message.parts"), error.getDetails());
+    }
+
+    @Test
+    public void testA2AErrorInfoIsPreferredOverAnotherDomain() {
+        String body = "{\"error\": {\"code\": 400, \"status\": \"FAILED_PRECONDITION\", \"message\": \"Task cannot be canceled\", " +
+                "\"details\": [" +
+                "{\"@type\": \"type.googleapis.com/google.rpc.ErrorInfo\", \"reason\": \"TASK_NOT_FOUND\", " +
+                "\"domain\": \"gateway.example.com\"}, " +
+                "{\"@type\": \"type.googleapis.com/google.rpc.ErrorInfo\", \"reason\": \"TASK_NOT_CANCELABLE\", " +
+                "\"domain\": \"a2a-protocol.org\"}]}}";
+        A2AClientException ex = RestErrorMapper.mapRestError(body, 400, Map.of());
+
+        assertInstanceOf(TaskNotCancelableError.class, ex.getCause());
     }
 
     @Test

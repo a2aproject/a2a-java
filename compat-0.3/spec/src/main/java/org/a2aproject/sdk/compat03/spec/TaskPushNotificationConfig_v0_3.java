@@ -8,7 +8,7 @@ import org.a2aproject.sdk.util.Assert;
 public record TaskPushNotificationConfig_v0_3(String taskId, PushNotificationConfig_v0_3 pushNotificationConfig) {
 
     public TaskPushNotificationConfig_v0_3 {
-        Assert.checkNotNullParam("taskId", taskId);
+        ResourceIdValidation_v0_3.check("taskId", taskId);
         Assert.checkNotNullParam("pushNotificationConfig", pushNotificationConfig);
     }
 }

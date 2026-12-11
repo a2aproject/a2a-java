@@ -2,8 +2,7 @@ package org.a2aproject.sdk.client.transport.rest;
 
 import org.a2aproject.sdk.client.http.A2AHttpClient;
 import org.a2aproject.sdk.client.http.A2AHttpClientConfiguration;
-import org.a2aproject.sdk.client.http.A2AHttpClientFactory;
-import org.a2aproject.sdk.client.transport.spi.ClientTransportConfigBuilder;
+import org.a2aproject.sdk.client.transport.spi.HttpTransportConfigBuilder;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -12,7 +11,7 @@ import org.jspecify.annotations.Nullable;
  * This builder provides a fluent API for configuring the REST transport protocol.
  * All configuration options are optional - if not specified, sensible defaults are used:
  * <ul>
- *   <li><b>HTTP client:</b> Auto-selected via {@link A2AHttpClientFactory} (prefers Vert.x, falls back to JDK)</li>
+ *   <li><b>HTTP client:</b> Auto-selected via the HTTP client factory when a transport is created (prefers Vert.x, falls back to JDK)</li>
  *   <li><b>Interceptors:</b> None</li>
  * </ul>
  * <p>
@@ -63,11 +62,10 @@ import org.jspecify.annotations.Nullable;
  * @see A2AHttpClient
  * @see org.a2aproject.sdk.client.http.JdkA2AHttpClient
  */
-public class RestTransportConfigBuilder extends ClientTransportConfigBuilder<RestTransportConfig, RestTransportConfigBuilder> {
+public class RestTransportConfigBuilder extends HttpTransportConfigBuilder<RestTransportConfig, RestTransportConfigBuilder> {
 
     private @Nullable A2AHttpClient httpClient;
     private A2AHttpClientConfiguration httpClientConfiguration = A2AHttpClientConfiguration.DEFAULT;
-    private boolean followRedirects;
 
     /**
      * Set the HTTP client to use for REST requests.
@@ -81,7 +79,7 @@ public class RestTransportConfigBuilder extends ClientTransportConfigBuilder<Res
      *   <li>Custom header handling</li>
      * </ul>
      * <p>
-     * If not specified, a client is auto-selected via {@link A2AHttpClientFactory}.
+     * If not specified, a client is auto-selected via the HTTP client factory when a transport is created.
      * <p>
      * Example:
      * <pre>{@code
@@ -109,38 +107,28 @@ public class RestTransportConfigBuilder extends ClientTransportConfigBuilder<Res
     }
 
     /**
-     * Enables explicit, one-hop redirect following for non-streaming POST requests.
-     *
-     * <p>Disabled by default. The configured {@link A2AHttpClient} remains responsible for
-     * applying its redirect-header policy. When using {@code JdkA2AHttpClient} with a supplied
-     * JDK client, that JDK client must have native redirects disabled.
-     *
-     * <p>Streaming SSE requests are never redirected.
-     *
-     * @param followRedirects whether non-streaming POST requests may follow a redirect
-     * @return this builder for method chaining
+     * {@inheritDoc}
+     * <p>
+     * Overridden to keep the {@code RestTransportConfigBuilder} return type in the method descriptor,
+     * for binary compatibility.
      */
+    @Override
     public RestTransportConfigBuilder followRedirects(boolean followRedirects) {
-        this.followRedirects = followRedirects;
-        return this;
+        return super.followRedirects(followRedirects);
     }
 
     /**
      * Build the REST transport configuration.
      * <p>
-     * If no HTTP client was configured, one is auto-selected via {@link A2AHttpClientFactory}.
+     * If no HTTP client was configured, one is auto-selected via the HTTP client factory when a transport is created.
      * Any configured interceptors are transferred to the configuration.
      *
      * @return the configured REST transport configuration
      */
     @Override
     public RestTransportConfig build() {
-        // No HTTP client provided, use factory to get best available implementation
-        if (httpClient == null) {
-            httpClient = A2AHttpClientFactory.create(httpClientConfiguration);
-        }
-
-        RestTransportConfig config = new RestTransportConfig(httpClient, followRedirects);
+        RestTransportConfig config = new RestTransportConfig(httpClient, followRedirects, redirectAllowedHeaders,
+                httpClientConfiguration);
         config.setInterceptors(this.interceptors);
         return config;
     }

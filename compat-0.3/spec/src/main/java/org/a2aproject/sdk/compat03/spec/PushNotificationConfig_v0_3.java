@@ -9,6 +9,9 @@ public record PushNotificationConfig_v0_3(String url, String token, PushNotifica
 
     public PushNotificationConfig_v0_3 {
         Assert.checkNotNullParam("url", url);
+        if (id != null && !id.isEmpty()) {
+            ResourceIdValidation_v0_3.check("pushNotificationConfigId", id);
+        }
     }
 
     public static class Builder {

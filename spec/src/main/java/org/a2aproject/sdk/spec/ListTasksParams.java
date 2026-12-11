@@ -45,8 +45,7 @@ public record ListTasksParams(
      * @throws InvalidParamsError if pageSize or historyLength are out of valid range
      */
     public ListTasksParams {
-        Utils.validateTenant(tenant);
-        // Validate pageSize (1-100)
+        Utils.canonicalizeTenant(tenant);
         if (pageSize != null && (pageSize < MIN_PAGE_SIZE || pageSize > MAX_PAGE_SIZE)) {
             throw new InvalidParamsError(null,
                 "pageSize must be between " + MIN_PAGE_SIZE + " and " + MAX_PAGE_SIZE + ", got: " + pageSize, null);
