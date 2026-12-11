@@ -6,8 +6,6 @@ import java.util.Map;
 
 import org.a2aproject.sdk.client.http.A2ACardResolver;
 import org.a2aproject.sdk.client.http.A2AHttpClient;
-import org.a2aproject.sdk.client.http.A2AHttpClientConfiguration;
-import org.a2aproject.sdk.client.http.A2AHttpClientFactory;
 import org.a2aproject.sdk.spec.A2AClientError;
 import org.a2aproject.sdk.spec.A2AClientJSONError;
 import org.a2aproject.sdk.spec.AgentCard;
@@ -287,7 +285,7 @@ public class A2A {
      * @see AgentCard
      */
     public static AgentCard getAgentCard(String agentUrl) throws A2AClientError, A2AClientJSONError {
-        return getAgentCard(A2AHttpClientFactory.create(A2AHttpClientConfiguration.DEFAULT), agentUrl);
+        return getAgentCard(agentUrl, null, null);
     }
 
     /**
@@ -358,7 +356,13 @@ public class A2A {
      * @throws org.a2aproject.sdk.spec.A2AClientJSONError if the response body cannot be decoded as JSON or validated against the AgentCard schema
      */
     public static AgentCard getAgentCard(String agentUrl, String relativeCardPath, Map<String, String> authHeaders) throws A2AClientError, A2AClientJSONError {
-        return getAgentCard(A2AHttpClientFactory.create(A2AHttpClientConfiguration.DEFAULT), agentUrl, relativeCardPath, authHeaders);
+        // Without a client of its own, the resolver takes one for the request and releases it.
+        A2ACardResolver resolver = A2ACardResolver.builder()
+                .baseUrl(agentUrl)
+                .agentCardPath(relativeCardPath)
+                .authHeaders(authHeaders)
+                .build();
+        return resolver.getAgentCard();
     }
 
     /**
