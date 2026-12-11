@@ -70,9 +70,11 @@ Client client = Client
         .clientConfig(clientConfig)
         .withTransport(JSONRPCTransport.class, new JSONRPCTransportConfig())
         .addConsumers(consumers)
-        .streamingErrorHandler(error -> { /* handle errors */ })
+        .streamingErrorHandler(error -> { /* handle errors; null means the stream completed */ })
         .build();
 ```
+
+The streaming error handler is called when a stream ends. It receives the error if the stream failed, and `null` if it completed normally, so check for `null` before using the argument. The same applies to an error handler passed to `sendMessage` or `subscribeToTask`.
 
 ## 3. Send Messages
 
