@@ -480,12 +480,14 @@ public class RestTransportTest {
     @Test
     public void getTaskIncludesZeroHistoryLength() throws Exception {
         AtomicReference<Object> capturedPayload = new AtomicReference<>();
+        AtomicReference<String> capturedTenant = new AtomicReference<>();
         ClientCallInterceptor capturingInterceptor = new ClientCallInterceptor() {
             @Override
             public PayloadAndHeaders intercept(String methodName, Object payload,
                     java.util.Map<String, String> headers, AgentCard agentCard,
-                    ClientCallContext clientCallContext) {
+                    ClientCallContext clientCallContext, @Nullable String tenant) {
                 capturedPayload.set(payload);
+                capturedTenant.set(tenant);
                 return new PayloadAndHeaders(payload, headers);
             }
         };
@@ -504,7 +506,7 @@ public class RestTransportTest {
                 ((org.a2aproject.sdk.grpc.GetTaskRequest.Builder) capturedPayload.get()).build();
         assertTrue(proto.hasHistoryLength());
         assertEquals(0, proto.getHistoryLength());
-        assertEquals("acme", proto.getTenant());
+        assertEquals("acme", capturedTenant.get());
     }
 
     @Test
