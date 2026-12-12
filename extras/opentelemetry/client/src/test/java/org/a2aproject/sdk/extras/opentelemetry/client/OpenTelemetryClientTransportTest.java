@@ -28,6 +28,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import io.opentelemetry.api.common.AttributeKey;
+import io.opentelemetry.api.common.Attributes;
 import io.opentelemetry.api.metrics.DoubleHistogram;
 import io.opentelemetry.api.metrics.DoubleHistogramBuilder;
 import io.opentelemetry.api.metrics.Meter;
@@ -39,6 +41,7 @@ import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.api.trace.Tracer;
 import io.opentelemetry.context.Scope;
 import java.util.List;
+import java.util.concurrent.CancellationException;
 import java.util.function.Consumer;
 import org.a2aproject.sdk.client.transport.spi.ClientTransport;
 import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallContext;
@@ -562,6 +565,43 @@ class OpenTelemetryClientTransportTest {
 
             verify(histogram).record(anyDouble(), any(io.opentelemetry.api.common.Attributes.class));
         }
+
+        @Test
+        @SuppressWarnings("unchecked")
+        void sendMessageStreaming_cancelRecordsDurationOnce() throws A2AClientException {
+            OpenTelemetryClientTransport transportWithMeter =
+                    new OpenTelemetryClientTransport(delegate, tracer, meter);
+            MessageSendParams request = mock(MessageSendParams.class);
+            when(request.toString()).thenReturn("request-string");
+
+            Span closingSpan = mock(Span.class);
+            mockClosingSpanBuilder(tracer, A2AMethods.SEND_STREAMING_MESSAGE_METHOD + STREAMING_END_SUFFIX, closingSpan);
+
+            ArgumentCaptor<Consumer<Throwable>> terminalConsumerCaptor = ArgumentCaptor.forClass(Consumer.class);
+            Consumer<Throwable> originalConsumer = mock(Consumer.class);
+
+            transportWithMeter.sendMessageStreaming(request, mock(Consumer.class), originalConsumer, context);
+
+            verify(delegate).sendMessageStreaming(eq(request), any(Consumer.class), terminalConsumerCaptor.capture(),
+                    any(ClientCallContext.class));
+
+            // A stream that has started but not terminated has no recorded duration yet.
+            verify(histogram, never()).record(anyDouble(), any(Attributes.class));
+
+            CancellationException cancellation = new CancellationException("cancelled");
+            terminalConsumerCaptor.getValue().accept(cancellation);
+
+            ArgumentCaptor<Attributes> attributesCaptor = ArgumentCaptor.forClass(Attributes.class);
+            verify(histogram).record(anyDouble(), attributesCaptor.capture());
+            assertEquals("error", attributesCaptor.getValue().get(AttributeKey.stringKey(ERROR_TYPE)));
+
+            // A later terminal signal must not record the duration or end the closing span again.
+            terminalConsumerCaptor.getValue().accept(null);
+            verify(histogram).record(anyDouble(), any(Attributes.class));
+            verify(closingSpan).end();
+            verify(originalConsumer).accept(cancellation);
+            verify(originalConsumer, never()).accept(null);
+        }
     }
 
     @Test
@@ -591,5 +631,31 @@ class OpenTelemetryClientTransportTest {
         assertEquals(expectedException, exception);
         verify(span).setStatus(StatusCode.ERROR, "Streaming failed");
         verify(span).end();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void testTerminalConsumer_WithCancellationException_SetsCancellationStatus() throws A2AClientException {
+        MessageSendParams request = mock(MessageSendParams.class);
+        when(request.toString()).thenReturn("request-string");
+
+        Span closingSpan = mock(Span.class);
+        mockClosingSpanBuilder(tracer, A2AMethods.SEND_STREAMING_MESSAGE_METHOD + STREAMING_END_SUFFIX, closingSpan);
+
+        ArgumentCaptor<Consumer<Throwable>> terminalConsumerCaptor = ArgumentCaptor.forClass(Consumer.class);
+        Consumer<Throwable> originalConsumer = mock(Consumer.class);
+
+        transport.sendMessageStreaming(request, mock(Consumer.class), originalConsumer, context);
+
+        verify(delegate).sendMessageStreaming(eq(request), any(Consumer.class), terminalConsumerCaptor.capture(),
+                any(ClientCallContext.class));
+
+        CancellationException cancellation = new CancellationException("REST transport closed");
+        terminalConsumerCaptor.getValue().accept(cancellation);
+
+        verify(closingSpan).setAttribute(ERROR_TYPE, CancellationException.class.getName());
+        verify(closingSpan).setStatus(StatusCode.ERROR, "REST transport closed");
+        verify(closingSpan).end();
+        verify(originalConsumer).accept(cancellation);
     }
 }
