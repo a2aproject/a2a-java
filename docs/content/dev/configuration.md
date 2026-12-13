@@ -19,7 +19,7 @@ The A2A Java SDK uses a flexible configuration system that works across differen
 
 ### Executor Settings
 
-The SDK uses a dedicated executor for async operations like streaming. Default: 5 core threads, 50 max threads.
+The default `AsyncExecutorProducer` in `server-common` runs agent turns on a dedicated executor. The Quarkus reference servers use a managed executor with its own pool settings.
 
 ```properties
 # Core thread pool size for the @Internal executor (default: 5)
@@ -35,6 +35,14 @@ a2a.executor.keep-alive-seconds=60
 # When the queue is full, new threads are created up to max-pool-size
 a2a.executor.queue-capacity=100
 ```
+
+#### Delegating to another agent
+
+Avoid waiting for another agent's reply on an agent executor thread. For example, suppose A and B each have five turns running and every turn makes a blocking call to the other agent. With the defaults above, both pools queue the incoming turns. Neither pool starts another thread while its queue still has room, so raising `max-pool-size` alone does not help.
+
+If your application can acknowledge a request before the result is ready, submit the outbound call to a separate executor, acknowledge receipt and return from the agent turn. Track the result separately. Calling `get()` or `join()` on the agent thread would keep it occupied.
+
+Even with `returnImmediately=true`, the caller can still wait for the first event from a queued turn. The agent completion timeout below only applies after the handler receives an event.
 
 ### Blocking Call Timeouts
 
