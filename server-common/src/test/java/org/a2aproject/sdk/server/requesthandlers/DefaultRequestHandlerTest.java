@@ -410,6 +410,57 @@ public class DefaultRequestHandlerTest {
     }
 
     /**
+     * A blocking SendMessage must return as soon as the task reaches AUTH_REQUIRED, also when
+     * AUTH_REQUIRED is not the agent's first event. The agent keeps running until the client completes
+     * the authorization, so waiting for the agent instead blocks the client until
+     * agentCompletionTimeoutSeconds (or the agent's own timeout) expires.
+     */
+    @Test
+    void testAuthRequired_Blocking_AfterWorking_ReturnsImmediately() throws Exception {
+        CountDownLatch continueAgent = new CountDownLatch(1);
+        agentExecutorExecute = (context, emitter) -> {
+            emitter.startWork();
+            emitter.requiresAuth(Message.builder()
+                .role(Message.Role.ROLE_AGENT)
+                .parts(new TextPart("Please authenticate with OAuth provider"))
+                .build());
+            try {
+                continueAgent.await(20, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            emitter.complete();
+        };
+
+        MessageSendParams params = MessageSendParams.builder()
+            .message(MESSAGE)
+            .configuration(MessageSendConfiguration.builder().acceptedOutputModes(List.of()).build())
+            .build();
+
+        Task result;
+        try {
+            long start = System.nanoTime();
+            EventKind eventKind = requestHandler.onMessageSend(params, NULL_CONTEXT);
+            long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+
+            result = assertInstanceOf(Task.class, eventKind);
+            assertEquals(TaskState.TASK_STATE_AUTH_REQUIRED, result.status().state(),
+                "Blocking call should return the AUTH_REQUIRED task");
+            assertTrue(elapsedMillis < 5000,
+                "Blocking call should not wait for the agent once the task requires auth, took " + elapsedMillis + "ms");
+            assertEquals(1, continueAgent.getCount(), "Agent should still be waiting for authorization");
+        } finally {
+            continueAgent.countDown();
+        }
+
+        // Events the agent emits after the response are still processed
+        String taskId = result.id();
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(
+            () -> assertEquals(TaskState.TASK_STATE_COMPLETED, taskStore.get(taskId).status().state()));
+    }
+
+    /**
      * Test 2: Queue remains open after AUTH_REQUIRED for late events.
      * Verifies:
      * - Queue stays open after AUTH_REQUIRED response
