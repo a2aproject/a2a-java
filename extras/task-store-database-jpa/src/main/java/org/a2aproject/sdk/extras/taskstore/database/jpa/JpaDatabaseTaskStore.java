@@ -461,7 +461,7 @@ public class JpaDatabaseTaskStore implements TaskStore, TaskStateProvider {
             sb.append(" AND t.state = :state");
         }
         if (params.statusTimestampAfter() != null) {
-            sb.append(" AND t.statusTimestamp > :statusTimestampAfter");
+            sb.append(" AND t.statusTimestamp >= :statusTimestampAfter");
         }
         return sb.toString();
     }

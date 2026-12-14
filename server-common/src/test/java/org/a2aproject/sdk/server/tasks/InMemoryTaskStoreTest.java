@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -55,6 +56,27 @@ public class InMemoryTaskStoreTest {
         InMemoryTaskStore store = new InMemoryTaskStore();
 
         store.delete("non-existent");
+    }
+
+    @Test
+    public void testStatusTimestampAfterIsInclusive() {
+        InMemoryTaskStore taskStore = new InMemoryTaskStore();
+        OffsetDateTime cutoff = OffsetDateTime.parse("2026-01-01T12:00:00Z");
+        for (int offset = -1; offset <= 1; offset++) {
+            Task task = Task.builder()
+                    .id("cutoff-" + offset)
+                    .contextId("context-cutoff")
+                    .status(new TaskStatus(TaskState.TASK_STATE_WORKING, null, cutoff.plusSeconds(offset)))
+                    .build();
+            taskStore.save(task, false);
+        }
+
+        ListTasksParams params = ListTasksParams.builder()
+                .contextId("context-cutoff")
+                .statusTimestampAfter(cutoff.toInstant())
+                .build();
+        List<String> ids = taskStore.list(params, null).tasks().stream().map(Task::id).toList();
+        assertEquals(List.of("cutoff-1", "cutoff-0"), ids);
     }
 
     @Test
