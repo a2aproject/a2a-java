@@ -44,6 +44,7 @@ import org.a2aproject.sdk.client.http.HttpStreamLifecycle;
 import org.a2aproject.sdk.common.A2AHeaders;
 import org.a2aproject.sdk.client.transport.rest.sse.SSEEventListener;
 import org.a2aproject.sdk.client.transport.spi.ClientTransport;
+import org.a2aproject.sdk.client.transport.spi.PostRedirectPolicy;
 import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallContext;
 import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallInterceptor;
 import org.a2aproject.sdk.client.transport.spi.interceptors.ClientRequestInterceptors;
@@ -84,7 +85,7 @@ public class RestTransport implements ClientTransport, AutoCloseable {
     private final AgentInterface agentInterface;
     private @Nullable final List<ClientCallInterceptor> interceptors;
     private final AgentCard agentCard;
-    private final boolean followRedirects;
+    private final PostRedirectPolicy postRedirectPolicy;
     private final String credentialDestination;
 
     private final HttpStreamLifecycle streams;
@@ -108,6 +109,13 @@ public class RestTransport implements ClientTransport, AutoCloseable {
     RestTransport(@Nullable A2AHttpClient httpClient, AgentCard agentCard, AgentInterface agentInterface,
             @Nullable List<ClientCallInterceptor> interceptors, boolean followRedirects,
             Supplier<ClientSelection> defaultClientFactory) {
+        this(httpClient, agentCard, agentInterface, interceptors, new PostRedirectPolicy(followRedirects),
+                defaultClientFactory);
+    }
+
+    RestTransport(@Nullable A2AHttpClient httpClient, AgentCard agentCard, AgentInterface agentInterface,
+            @Nullable List<ClientCallInterceptor> interceptors, PostRedirectPolicy postRedirectPolicy,
+            Supplier<ClientSelection> defaultClientFactory) {
         this.agentInterface = agentInterface;
         this.credentialDestination = HttpEndpoint.normalizeRest(agentInterface.url());
         ClientSelection selected = httpClient == null ? defaultClientFactory.get() : new ClientSelection(httpClient, false);
@@ -115,7 +123,7 @@ public class RestTransport implements ClientTransport, AutoCloseable {
         this.streams = new HttpStreamLifecycle(selected);
         this.agentCard = agentCard;
         this.interceptors = interceptors == null ? null : List.copyOf(interceptors);
-        this.followRedirects = followRedirects;
+        this.postRedirectPolicy = postRedirectPolicy;
     }
 
     @Override
@@ -581,13 +589,13 @@ public class RestTransport implements ClientTransport, AutoCloseable {
         if (LOGGER.isLoggable(Level.FINE)) {
             LOGGER.fine(body);
         }
-        A2AHttpClient.PostBuilder builder = buildPost(url, payloadAndHeaders, body, followRedirects);
+        A2AHttpClient.PostBuilder builder = buildPost(url, payloadAndHeaders, body, postRedirectPolicy.allows(payloadAndHeaders));
         A2AHttpResponse response = builder.post();
         if (!response.success()) {
             if (LOGGER.isLoggable(Level.FINE)) {
                 LOGGER.fine("Error on POST processing " + body);
             }
-            throw RestErrorMapper.mapRestError(response);
+            throw postRedirectPolicy.explain(RestErrorMapper.mapRestError(response), response.status(), payloadAndHeaders);
         }
         return response.body();
     }

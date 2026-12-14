@@ -71,7 +71,7 @@ import io.grpc.Channel;
  * GrpcTransportConfig config = new GrpcTransportConfigBuilder()
  *     .channelFactory(channelFactory)
  *     .addInterceptor(new LoggingInterceptor())
- *     .addInterceptor(new AuthInterceptor(apiKey))
+ *     .addInterceptor(new AuthInterceptor(credentialService))
  *     .build();
  * }</pre>
  * <p>

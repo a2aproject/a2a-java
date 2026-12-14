@@ -51,6 +51,18 @@ jobs:
           cache-from: type=gha,scope=itk_service
           cache-to: type=gha,mode=max,scope=itk_service
 
+      - name: Cache ITK Maven repositories
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          # Third-party dependencies only: the SDK's own snapshots are rebuilt
+          # by every run.
+          path: |
+            ~/.cache/a2a-itk-launcher/maven-repos
+            !~/.cache/a2a-itk-launcher/maven-repos/*/org/a2aproject
+          key: itk-maven-${{ runner.os }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            itk-maven-${{ runner.os }}-
+
       - name: Run ACTS Conformance Suite
         # Temporarily advisory: the driver gates on `must` conformance here,
         # which no SDK passes yet. Delete this line to make it a merge

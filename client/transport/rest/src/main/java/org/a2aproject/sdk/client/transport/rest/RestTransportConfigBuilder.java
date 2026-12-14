@@ -2,7 +2,7 @@ package org.a2aproject.sdk.client.transport.rest;
 
 import org.a2aproject.sdk.client.http.A2AHttpClient;
 import org.a2aproject.sdk.client.http.A2AHttpClientConfiguration;
-import org.a2aproject.sdk.client.transport.spi.ClientTransportConfigBuilder;
+import org.a2aproject.sdk.client.transport.spi.HttpTransportConfigBuilder;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -62,11 +62,10 @@ import org.jspecify.annotations.Nullable;
  * @see A2AHttpClient
  * @see org.a2aproject.sdk.client.http.JdkA2AHttpClient
  */
-public class RestTransportConfigBuilder extends ClientTransportConfigBuilder<RestTransportConfig, RestTransportConfigBuilder> {
+public class RestTransportConfigBuilder extends HttpTransportConfigBuilder<RestTransportConfig, RestTransportConfigBuilder> {
 
     private @Nullable A2AHttpClient httpClient;
     private A2AHttpClientConfiguration httpClientConfiguration = A2AHttpClientConfiguration.DEFAULT;
-    private boolean followRedirects;
 
     /**
      * Set the HTTP client to use for REST requests.
@@ -108,20 +107,14 @@ public class RestTransportConfigBuilder extends ClientTransportConfigBuilder<Res
     }
 
     /**
-     * Enables explicit, one-hop redirect following for non-streaming POST requests.
-     *
-     * <p>Disabled by default. The configured {@link A2AHttpClient} remains responsible for
-     * applying its redirect-header policy. When using {@code JdkA2AHttpClient} with a supplied
-     * JDK client, that JDK client must have native redirects disabled.
-     *
-     * <p>Streaming SSE requests are never redirected.
-     *
-     * @param followRedirects whether non-streaming POST requests may follow a redirect
-     * @return this builder for method chaining
+     * {@inheritDoc}
+     * <p>
+     * Overridden to keep the {@code RestTransportConfigBuilder} return type in the method descriptor,
+     * for binary compatibility.
      */
+    @Override
     public RestTransportConfigBuilder followRedirects(boolean followRedirects) {
-        this.followRedirects = followRedirects;
-        return this;
+        return super.followRedirects(followRedirects);
     }
 
     /**
@@ -134,7 +127,8 @@ public class RestTransportConfigBuilder extends ClientTransportConfigBuilder<Res
      */
     @Override
     public RestTransportConfig build() {
-        RestTransportConfig config = new RestTransportConfig(httpClient, followRedirects, httpClientConfiguration);
+        RestTransportConfig config = new RestTransportConfig(httpClient, followRedirects, redirectAllowedHeaders,
+                httpClientConfiguration);
         config.setInterceptors(this.interceptors);
         return config;
     }

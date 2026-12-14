@@ -58,7 +58,7 @@ public abstract class ClientTransportConfigBuilder<T extends ClientTransportConf
      * <pre>{@code
      * builder
      *     .addInterceptor(new LoggingInterceptor())
-     *     .addInterceptor(authToken != null ? new AuthInterceptor(authToken) : null)
+     *     .addInterceptor(credentialService != null ? new AuthInterceptor(credentialService) : null)
      *     .addInterceptor(new MetricsInterceptor());
      * }</pre>
      *

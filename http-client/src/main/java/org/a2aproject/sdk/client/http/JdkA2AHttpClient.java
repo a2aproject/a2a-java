@@ -45,7 +45,8 @@ import org.a2aproject.sdk.spec.A2AClientHTTPError;
  * automatically either. To enable one-hop redirect following for a POST request, call
  * {@link org.a2aproject.sdk.client.http.A2AHttpClient.PostBuilder#followRedirects(boolean)
  * followRedirects(true)} on the builder. Redirect headers are filtered by
- * {@link RedirectHeaderPolicy}.
+ * {@link RedirectHeaderPolicy}, and the follow-up POST request never uses the
+ * {@code CookieHandler} or {@code Authenticator} of the supplied {@link HttpClient}.
  *
  * <p><b>{@code Host} header limitation:</b> the underlying JDK {@link HttpClient}
  * rejects {@code addHeader("Host", ...)} with an {@code IllegalArgumentException}
@@ -590,12 +591,10 @@ public class JdkA2AHttpClient implements A2AHttpClient {
                         .redirectedRequest(request.uri(), response.statusCode(), location, headers)
                         .orElse(null);
                 if (redirect != null) {
-                    // A caller-supplied CookieHandler may add credentials after our explicit
-                    // header filtering. Do not use that client for a cross-origin follow-up.
-                    HttpClient redirectClient = RedirectHeaderPolicy.sameOrigin(request.uri(), redirect.target())
-                            ? resolveClient()
-                            : getCredentialFreeNoRedirectClient();
-                    response = redirectClient.send(
+                    // A caller-supplied CookieHandler or Authenticator may add credentials after our
+                    // explicit header filtering. Never use that client for a POST follow-up, even
+                    // within the same origin.
+                    response = getCredentialFreeNoRedirectClient().send(
                             createRedirectRequest(redirect), BodyHandlers.ofString(StandardCharsets.UTF_8));
                 }
             }

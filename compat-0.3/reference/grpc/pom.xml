@@ -45,6 +45,13 @@
                 </exclusion>
             </exclusions>
         </dependency>
+        <!-- Shared gRPC test endpoint -->
+        <dependency>
+            <groupId>${project.groupId}</groupId>
+            <artifactId>a2a-java-sdk-server-common</artifactId>
+            <type>test-jar</type>
+            <scope>test</scope>
+        </dependency>
         <!-- Shared test infrastructure from server-conversion -->
         <dependency>
             <groupId>${project.groupId}</groupId>

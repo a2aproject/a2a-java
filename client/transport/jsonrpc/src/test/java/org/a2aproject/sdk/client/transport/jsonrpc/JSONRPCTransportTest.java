@@ -27,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.mockserver.model.HttpRequest.request;
@@ -36,14 +37,24 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import org.a2aproject.sdk.client.transport.spi.PostRedirectPolicy;
+import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallContext;
 import org.a2aproject.sdk.jsonrpc.common.wrappers.ListTasksResult;
 import org.a2aproject.sdk.spec.A2AClientException;
 import org.a2aproject.sdk.spec.A2AClientHTTPError;
+import org.a2aproject.sdk.spec.AgentCapabilities;
 import org.a2aproject.sdk.spec.AgentCard;
+import org.a2aproject.sdk.spec.AgentInterface;
 import org.a2aproject.sdk.spec.AgentSkill;
 import org.a2aproject.sdk.spec.Artifact;
 import org.a2aproject.sdk.spec.AuthenticationInfo;
@@ -145,6 +156,79 @@ public class JSONRPCTransportTest {
     @Test
     public void configBuilderEnablesRedirectFollowing() {
         assertTrue(new JSONRPCTransportConfigBuilder().followRedirects(true).build().isFollowRedirects());
+    }
+
+    @Test
+    public void configuredRedirectHeadersKeepRedirectsEnabled() throws Exception {
+        String body = """
+                {"jsonrpc": "2.0", "id": "list-tasks", "result": {"tasks": [], "totalSize": 0, "pageSize": 0}}
+                """;
+        server.when(request().withMethod("POST").withPath("/agent-a"))
+                .respond(response().withStatusCode(307).withHeader("Location", "http://localhost:4001/agent-b"));
+        server.when(request().withMethod("POST").withPath("/agent-b"))
+                .respond((org.mockserver.mock.action.ExpectationResponseCallback) req -> response().withStatusCode(200).withBody(ResponseFixture.echoId(body, req)));
+        JSONRPCTransportConfig config = new JSONRPCTransportConfigBuilder()
+                .followRedirects(true)
+                .redirectAllowedHeaders(Set.of("X-Custom-Header"))
+                .build();
+        try (JSONRPCTransport transport = new JSONRPCTransportProvider().create(config, AgentCard.builder()
+                .name("test").description("test").version("1").supportedInterfaces(List.of())
+                .capabilities(AgentCapabilities.builder().build()).defaultInputModes(List.of("text"))
+                .defaultOutputModes(List.of("text")).skills(List.of()).build(),
+                new AgentInterface("JSONRPC", "http://localhost:4001/agent-a"))) {
+            transport.listTasks(new ListTasksParams(), new ClientCallContext(Map.of(), Map.of("x-custom-header", "value")));
+        }
+        assertEquals(1, server.retrieveRecordedRequests(request().withPath("/agent-b")).length);
+    }
+
+    @Test
+    public void requestHeadersDisableSameOriginRedirects() throws Exception {
+        String body = """
+                {"jsonrpc": "2.0", "id": "list-tasks", "result": {"tasks": [], "totalSize": 0, "pageSize": 0}}
+                """;
+        server.when(request().withMethod("POST").withPath("/agent-a"))
+                .respond(response().withStatusCode(307).withHeader("Location", "http://localhost:4001/agent-b"));
+        server.when(request().withMethod("POST").withPath("/agent-b"))
+                .respond((org.mockserver.mock.action.ExpectationResponseCallback) req -> response().withStatusCode(200).withBody(ResponseFixture.echoId(body, req)));
+        Logger logger = Logger.getLogger(PostRedirectPolicy.class.getName());
+        Level previousLevel = logger.getLevel();
+        List<LogRecord> warnings = new CopyOnWriteArrayList<>();
+        Handler handler = new Handler() {
+            @Override
+            public void publish(LogRecord logRecord) {
+                if (logRecord.getLevel() == Level.WARNING) {
+                    warnings.add(logRecord);
+                }
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        logger.setLevel(Level.INFO);
+        logger.addHandler(handler);
+        try (JSONRPCTransport transport = new JSONRPCTransport(null, null,
+                new AgentInterface("JSONRPC", "http://localhost:4001/agent-a"), null, true)) {
+            transport.listTasks(new ListTasksParams(), new ClientCallContext(Map.of(), Map.of("X-Request-Id", "request-1")));
+            assertEquals(1, server.retrieveRecordedRequests(request().withPath("/agent-b")).length);
+            assertTrue(warnings.isEmpty());
+
+            ClientCallContext context = new ClientCallContext(Map.of(), Map.of("Authorization", "Bearer token-a"));
+            A2AClientException failure = assertThrows(A2AClientException.class,
+                    () -> transport.listTasks(new ListTasksParams(), context));
+            assertEquals("Request failed with HTTP 307 (redirect not followed because of request headers Authorization)",
+                    failure.getMessage());
+            assertEquals(1, server.retrieveRecordedRequests(request().withPath("/agent-b")).length);
+            assertEquals(1, warnings.size());
+            assertEquals("Requested POST redirects disabled by request headers Authorization", warnings.get(0).getMessage());
+        } finally {
+            logger.removeHandler(handler);
+            logger.setLevel(previousLevel);
+        }
     }
 
     @Test

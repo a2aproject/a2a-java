@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.a2aproject.sdk.compat03.client.transport.spi.interceptors.ClientCallContext_v0_3;
 import org.a2aproject.sdk.compat03.client.transport.spi.interceptors.ClientCallInterceptor_v0_3;
@@ -14,10 +16,12 @@ import org.a2aproject.sdk.compat03.spec.APIKeySecurityScheme_v0_3;
 import org.a2aproject.sdk.compat03.spec.AgentCapabilities_v0_3;
 import org.a2aproject.sdk.compat03.spec.AgentCard_v0_3;
 import org.a2aproject.sdk.compat03.spec.HTTPAuthSecurityScheme_v0_3;
+import org.a2aproject.sdk.compat03.spec.MutualTLSSecurityScheme_v0_3;
 import org.a2aproject.sdk.compat03.spec.OAuth2SecurityScheme_v0_3;
 import org.a2aproject.sdk.compat03.spec.OAuthFlows_v0_3;
 import org.a2aproject.sdk.compat03.spec.OpenIdConnectSecurityScheme_v0_3;
 import org.a2aproject.sdk.compat03.spec.SecurityScheme_v0_3;
+import org.jspecify.annotations.Nullable;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -484,5 +488,149 @@ public class AuthInterceptor_v0_3_Test {
             .security(List.of(Map.of(schemeName, List.of())))
             .securitySchemes(Map.of(schemeName, securityScheme))
             .build();
+    }
+
+    @Test
+    void requiresEverySchemeInAnAlternative() {
+        var card = new AgentCard_v0_3.Builder().name("agent").description("agent").version("1").url("http://agent")
+                .capabilities(new AgentCapabilities_v0_3.Builder().build()).defaultInputModes(List.of("text"))
+                .defaultOutputModes(List.of("text")).skills(List.of())
+                .security(List.of(Map.of("bearer", List.of(), "key", List.of())))
+                .securitySchemes(Map.of("bearer", new HTTPAuthSecurityScheme_v0_3(null, "bearer", "Bearer"),
+                        "key", new APIKeySecurityScheme_v0_3("header", "X-API-Key", "key"))).build();
+        var context = new ClientCallContext_v0_3(Map.of("sessionId", "session"), Map.of());
+        credentialStore.setCredential("session", "bearer", "token");
+        assertEquals(Map.of(), authInterceptor.intercept("SendMessage", Map.of(), Map.of(), card, context).getHeaders());
+        credentialStore.setCredential("session", "key", "api-key");
+        assertEquals(Map.of("Authorization", "Bearer token", "X-API-Key", "api-key"),
+                authInterceptor.intercept("SendMessage", Map.of(), Map.of(), card, context).getHeaders());
+    }
+
+    @Test
+    void firstAnonymousAlternativeTakesPrecedenceOverAvailableCredentials() {
+        var card = new AgentCard_v0_3.Builder().name("agent").description("agent").url("http://agent").version("1")
+                .capabilities(new AgentCapabilities_v0_3.Builder().build()).defaultInputModes(List.of("text"))
+                .defaultOutputModes(List.of("text")).skills(List.of())
+                .security(List.of(Map.of(), Map.of("bearer", List.of())))
+                .securitySchemes(Map.of("bearer", new HTTPAuthSecurityScheme_v0_3(null, "bearer", "Bearer"))).build();
+        var calls = new AtomicInteger();
+        var auth = new AuthInterceptor_v0_3((scheme, context) -> {
+            calls.incrementAndGet();
+            return "token";
+        });
+        assertEquals(Map.of(), auth.intercept("SendMessage", Map.of(), Map.of(), card, null).getHeaders());
+        assertEquals(0, calls.get());
+    }
+
+    @Test
+    void anonymousAlternativeWorksWithoutSecuritySchemes() {
+        var card = new AgentCard_v0_3.Builder().name("agent").description("agent").url("http://agent").version("1")
+                .capabilities(new AgentCapabilities_v0_3.Builder().build()).defaultInputModes(List.of("text"))
+                .defaultOutputModes(List.of("text")).skills(List.of())
+                .security(List.of(Map.of("missing", List.of()), Map.of()))
+                .build();
+        assertNull(card.securitySchemes());
+        assertEquals(Map.of(), authInterceptor.intercept("SendMessage", Map.of(), Map.of(), card, null).getHeaders());
+    }
+
+    @Test
+    void selectsAnAlternativeAndRejectsConflictingHeaders() {
+        var context = new ClientCallContext_v0_3(Map.of("sessionId", "session"), Map.of());
+        credentialStore.setCredential("session", "bearer", "token");
+        credentialStore.setCredential("session", "basic", "basic-token");
+        var alternate = new AgentCard_v0_3.Builder().name("agent").description("agent").version("1").url("http://agent")
+                .capabilities(new AgentCapabilities_v0_3.Builder().build()).defaultInputModes(List.of("text"))
+                .defaultOutputModes(List.of("text")).skills(List.of()) .security(List.of(Map.of("missing", List.of()), Map.of("bearer", List.of()))) .securitySchemes(Map.of("bearer", new HTTPAuthSecurityScheme_v0_3(null, "bearer", "Bearer"),
+                        "basic", new HTTPAuthSecurityScheme_v0_3(null, "basic", "Basic"))).build();
+        assertEquals(Map.of("Authorization", "Bearer token"), authInterceptor.intercept("SendMessage", Map.of(), Map.of(), alternate, context).getHeaders());
+        assertEquals(Map.of("Authorization", "Bearer token", "other", "value"),
+                authInterceptor.intercept("SendMessage", Map.of(),
+                        Map.of("authorization", "old", "AUTHORIZATION", "older", "other", "value"), alternate, context).getHeaders());
+        var conflict = new AgentCard_v0_3.Builder().name("agent").description("agent").version("1").url("http://agent")
+                .capabilities(new AgentCapabilities_v0_3.Builder().build()).defaultInputModes(List.of("text"))
+                .defaultOutputModes(List.of("text")).skills(List.of()) .security(List.of(Map.of("bearer", List.of(), "basic", List.of()))) .securitySchemes(Map.of("bearer", new HTTPAuthSecurityScheme_v0_3(null, "bearer", "Bearer"),
+                        "basic", new HTTPAuthSecurityScheme_v0_3(null, "basic", "Basic"))).build();
+        assertEquals(Map.of(), authInterceptor.intercept("SendMessage", Map.of(), Map.of(), conflict, context).getHeaders());
+    }
+
+    @Test
+    void injectsHeaderCredentialAlongsideConfiguredMutualTls() {
+        var card = securedCard(List.of(Map.of("mtls", List.of(), "bearer", List.of())),
+                Map.of("mtls", new MutualTLSSecurityScheme_v0_3("client certificate"),
+                        "bearer", new HTTPAuthSecurityScheme_v0_3(null, "bearer", "Bearer")));
+        var context = new ClientCallContext_v0_3(Map.of("sessionId", "session"), Map.of());
+        var mutualTls = AuthInterceptor_v0_3.builder(credentialStore).mutualTlsConfigured(true).build();
+        assertEquals(Map.of(), mutualTls.intercept("SendMessage", Map.of(), Map.of(), card, context).getHeaders());
+        credentialStore.setCredential("session", "bearer", "token");
+        assertEquals(Map.of("Authorization", "Bearer token"),
+                mutualTls.intercept("SendMessage", Map.of(), Map.of(), card, context).getHeaders());
+        assertEquals(Map.of(), authInterceptor.intercept("SendMessage", Map.of(), Map.of(), card, context).getHeaders());
+    }
+
+    @Test
+    void mutualTlsAlternativeIsSelectedOnlyWhenConfigured() {
+        var card = securedCard(List.of(Map.of("mtls", List.of()), Map.of("bearer", List.of())),
+                Map.of("mtls", new MutualTLSSecurityScheme_v0_3("client certificate"),
+                        "bearer", new HTTPAuthSecurityScheme_v0_3(null, "bearer", "Bearer")));
+        var context = new ClientCallContext_v0_3(Map.of("sessionId", "session"), Map.of());
+        credentialStore.setCredential("session", "bearer", "token");
+        assertEquals(Map.of("Authorization", "Bearer token"),
+                authInterceptor.intercept("SendMessage", Map.of(), Map.of(), card, context).getHeaders());
+        assertEquals(Map.of(), AuthInterceptor_v0_3.builder(credentialStore).mutualTlsConfigured(true).build()
+                .intercept("SendMessage", Map.of(), Map.of(), card, context).getHeaders());
+    }
+
+    @Test
+    void additionalApiKeyHeadersExtendTheDefaults() {
+        var context = new ClientCallContext_v0_3(Map.of("sessionId", "session"), Map.of());
+        credentialStore.setCredential("session", "key", "api-key");
+        var custom = securedCard(List.of(Map.of("key", List.of())),
+                Map.of("key", new APIKeySecurityScheme_v0_3("header", "X-Custom-Key", "key")));
+        var standard = securedCard(List.of(Map.of("key", List.of())),
+                Map.of("key", new APIKeySecurityScheme_v0_3("header", "X-API-Key", "key")));
+        var auth = AuthInterceptor_v0_3.builder(credentialStore).additionalApiKeyHeaders(Set.of("x-custom-KEY")).build();
+        assertEquals(Map.of(), authInterceptor.intercept("SendMessage", Map.of(), Map.of(), custom, context).getHeaders());
+        assertEquals(Map.of("X-Custom-Key", "api-key"),
+                auth.intercept("SendMessage", Map.of(), Map.of(), custom, context).getHeaders());
+        assertEquals(Map.of("X-API-Key", "api-key"),
+                auth.intercept("SendMessage", Map.of(), Map.of(), standard, context).getHeaders());
+    }
+
+    @Test
+    void subclassDecidesWhichSchemesAreSatisfiedExternally() {
+        var card = securedCard(List.of(Map.of("mtls", List.of()), Map.of("query", List.of(), "bearer", List.of())),
+                Map.of("mtls", new MutualTLSSecurityScheme_v0_3("client certificate"),
+                        "query", new APIKeySecurityScheme_v0_3("query", "key", "key"),
+                        "bearer", new HTTPAuthSecurityScheme_v0_3(null, "bearer", "Bearer")));
+        var context = new ClientCallContext_v0_3(Map.of("sessionId", "session"), Map.of());
+        credentialStore.setCredential("session", "bearer", "token");
+        var auth = new AuthInterceptor_v0_3(credentialStore) {
+            @Override
+            protected boolean isSatisfiedExternally(String schemeName, SecurityScheme_v0_3 scheme,
+                    @Nullable ClientCallContext_v0_3 clientCallContext) {
+                return "query".equals(schemeName);
+            }
+        };
+        assertEquals(Map.of("Authorization", "Bearer token"),
+                auth.intercept("SendMessage", Map.of(), Map.of(), card, context).getHeaders());
+    }
+
+    @Test
+    void schemeNotSatisfiedExternallyStillRejectsTheAlternative() {
+        var card = securedCard(List.of(Map.of("query", List.of(), "bearer", List.of())),
+                Map.of("query", new APIKeySecurityScheme_v0_3("query", "key", "key"),
+                        "bearer", new HTTPAuthSecurityScheme_v0_3(null, "bearer", "Bearer")));
+        var context = new ClientCallContext_v0_3(Map.of("sessionId", "session"), Map.of());
+        credentialStore.setCredential("session", "bearer", "token");
+        credentialStore.setCredential("session", "query", "api-key");
+        assertEquals(Map.of(), authInterceptor.intercept("SendMessage", Map.of(), Map.of(), card, context).getHeaders());
+    }
+
+    private static AgentCard_v0_3 securedCard(List<Map<String, List<String>>> security,
+            Map<String, SecurityScheme_v0_3> schemes) {
+        return new AgentCard_v0_3.Builder().name("agent").description("agent").version("1").url("http://agent")
+                .capabilities(new AgentCapabilities_v0_3.Builder().build()).defaultInputModes(List.of("text"))
+                .defaultOutputModes(List.of("text")).skills(List.of())
+                .security(security).securitySchemes(schemes).build();
     }
 }
