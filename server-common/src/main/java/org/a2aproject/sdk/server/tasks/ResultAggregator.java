@@ -266,7 +266,10 @@ public class ResultAggregator {
     }
 
     private @Nullable Task reconcileTaskStore(boolean blocking) throws A2AError {
-        Task task = taskManager.getTask();
+        // Read the TaskStore, not the TaskManager's cached copy: for an existing task that copy is the
+        // task as it was before this request, while the event that ended the wait is already persisted
+        // (MainEventBusProcessor persists before it distributes).
+        Task task = taskManager.getLatestTask();
         if (task != null || !blocking) {
             return task;
         }
@@ -283,7 +286,7 @@ public class ResultAggregator {
                 throw new InternalError("Interrupted while reconciling TaskStore for " + taskManager.getTaskId());
             }
 
-            task = taskManager.getTask();
+            task = taskManager.getLatestTask();
             if (task != null) {
                 LOGGER.debug("TaskStore reconciliation: task {} found after polling", task.id());
                 return task;

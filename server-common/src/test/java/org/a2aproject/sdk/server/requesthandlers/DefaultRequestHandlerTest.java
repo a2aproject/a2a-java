@@ -410,6 +410,54 @@ public class DefaultRequestHandlerTest {
     }
 
     /**
+     * A non-blocking follow-up message to an existing task must return the task as stored after the
+     * agent's first event, as it does for a new task, not the pre-request copy cached by the request's
+     * TaskManager (here INPUT_REQUIRED, which tells the client the agent still waits for input).
+     */
+    @Test
+    void testNonBlockingFollowUpReturnsStoredStateNotPreRequestState() throws Exception {
+        Task stored = Task.builder()
+            .id("input-task")
+            .contextId("input-context")
+            .status(new TaskStatus(TaskState.TASK_STATE_INPUT_REQUIRED))
+            .history(List.of())
+            .build();
+        taskStore.save(stored, false);
+        CountDownLatch release = new CountDownLatch(1);
+        agentExecutorExecute = (context, emitter) -> {
+            emitter.startWork();
+            try {
+                release.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            emitter.complete();
+        };
+        Message followUp = Message.builder()
+            .messageId("follow-up")
+            .role(Message.Role.ROLE_USER)
+            .parts(new TextPart("the requested input"))
+            .taskId(stored.id())
+            .contextId(stored.contextId())
+            .build();
+
+        try {
+            EventKind eventKind = requestHandler.onMessageSend(
+                MessageSendParams.builder().message(followUp).configuration(DEFAULT_CONFIG).build(), NULL_CONTEXT);
+
+            Task result = assertInstanceOf(Task.class, eventKind);
+            assertEquals(TaskState.TASK_STATE_WORKING, result.status().state(),
+                "Non-blocking call should return the state the agent's first event stored");
+            assertEquals("follow-up", result.history().get(result.history().size() - 1).messageId());
+        } finally {
+            release.countDown();
+        }
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(
+            () -> assertEquals(TaskState.TASK_STATE_COMPLETED, taskStore.get(stored.id()).status().state()));
+    }
+
+    /**
      * Test 2: Queue remains open after AUTH_REQUIRED for late events.
      * Verifies:
      * - Queue stays open after AUTH_REQUIRED response

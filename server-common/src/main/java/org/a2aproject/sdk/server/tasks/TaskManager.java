@@ -63,6 +63,27 @@ public class TaskManager {
         return currentTask;
     }
 
+    /**
+     * Reads the task from the TaskStore, bypassing the copy cached by this manager.
+     * <p>
+     * Events are persisted by {@code MainEventBusProcessor} with its own TaskManager, so the copy
+     * cached here (for example by {@link #updateWithMessage}) does not reflect them.
+     *
+     * @return the stored task, or the cached task if the TaskStore does not have it yet
+     */
+    @Nullable Task getLatestTask() {
+        String id = taskId;
+        if (id == null) {
+            return null;
+        }
+        Task stored = taskStore.get(id);
+        if (stored != null) {
+            currentTask = stored;
+            return stored;
+        }
+        return currentTask;
+    }
+
     boolean saveTaskEvent(Task task, boolean isReplicated) throws A2AServerException {
         return saveTaskEvent(task, isReplicated, null);
     }
