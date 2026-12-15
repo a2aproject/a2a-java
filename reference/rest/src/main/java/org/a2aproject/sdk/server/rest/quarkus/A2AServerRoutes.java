@@ -641,7 +641,7 @@ public class A2AServerRoutes {
      *
      * <p><b>URL Pattern:</b> {@code /tasks/{taskId}/pushNotificationConfigs/{configId}}
      *
-     * <p><b>Response:</b> HTTP 204 No Content on success
+     * <p><b>Response:</b> HTTP 200 OK with an empty JSON object on success
      *
      * @param rc the Vert.x routing context (taskId and configId extracted from path)
      */
