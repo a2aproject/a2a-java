@@ -33,15 +33,7 @@ import org.mapstruct.ReportingPolicy;
 public interface A2AProtoMapperConfig {
 
     // ========================================================================
-    // 1. Enum Conversions
-    // ========================================================================
-
-    default String map(org.a2aproject.sdk.spec.APIKeySecurityScheme.Location location) {
-        return location == null ? null : location.asString();
-    }
-
-    // ========================================================================
-    // 2. Time & Duration
+    // 1. Time & Duration
     // ========================================================================
 
     default Instant map(Timestamp value) {
@@ -71,7 +63,7 @@ public interface A2AProtoMapperConfig {
     }
 
     // ========================================================================
-    // 3. Binary Data (ByteString)
+    // 2. Binary Data (ByteString)
     // ========================================================================
 
     default byte[] map(ByteString value) {
@@ -91,7 +83,7 @@ public interface A2AProtoMapperConfig {
     }
 
     // ========================================================================
-    // 4. Nullable Wrappers (Google Wrappers)
+    // 3. Nullable Wrappers (Google Wrappers)
     // ========================================================================
 
     // String
@@ -127,7 +119,7 @@ public interface A2AProtoMapperConfig {
     }
 
     // ========================================================================
-    // 5. JSON-RPC Support (Struct & Value)
+    // 4. JSON-RPC Support (Struct & Value)
     //    Maps "Struct" -> Map<String, Object>
     //    Maps "Value"  -> Object
     // ========================================================================
