@@ -2,9 +2,14 @@ package org.a2aproject.sdk.server.events;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 import jakarta.annotation.Nullable;
 import jakarta.annotation.PostConstruct;
@@ -113,7 +118,7 @@ public class MainEventBusProcessor implements Runnable {
     private QueueManager queueManager;
 
     private volatile boolean running = true;
-    private @Nullable Thread processorThread;
+    private volatile @Nullable Thread processorThread;
 
     /**
      * No-arg constructor for CDI proxying.
@@ -173,6 +178,76 @@ public class MainEventBusProcessor implements Runnable {
             initialMessages.remove(taskId);
             initialTasks.remove(taskId);
         });
+    }
+
+    /**
+     * Runs an update that reads and saves a whole task on the processor thread, between events, and
+     * returns its result.
+     * <p>
+     * Events are persisted on this thread one at a time. An update that reads a task, changes it and
+     * saves it from another thread can overwrite an event persisted between its read and its save.
+     * Running it here keeps it in order with those events.
+     * </p>
+     * <p>
+     * If the processor thread is not running, or this is the processor thread, the update runs on the
+     * calling thread. If the caller is interrupted, or the processor stops, before the update has started,
+     * the update is dropped and an {@link InternalError} is thrown. Once it has started, the caller waits
+     * for its outcome and keeps its interrupt status.
+     * </p>
+     *
+     * @param update the read, change and save
+     * @param <T> the update's result type
+     * @return the update's result
+     * @throws RuntimeException any exception the update throws, including {@link A2AError}
+     */
+    public <T> T runBetweenEvents(Supplier<T> update) {
+        Thread thread = processorThread;
+        if (thread == null || !thread.isAlive() || Thread.currentThread() == thread) {
+            return update.get();
+        }
+        AtomicBoolean claimed = new AtomicBoolean();
+        CompletableFuture<T> result = new CompletableFuture<>();
+        eventBus.submit(() -> {
+            if (!claimed.compareAndSet(false, true)) {
+                return; // the caller gave up before the update started
+            }
+            try {
+                result.complete(update.get());
+            } catch (Throwable t) {
+                result.completeExceptionally(t);
+            }
+        });
+        boolean interrupted = false;
+        try {
+            while (true) {
+                try {
+                    return result.get(1, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                    if (claimed.compareAndSet(false, true)) {
+                        throw new InternalError("Interrupted before the task update ran");
+                    }
+                    // The update has started; wait for its outcome.
+                } catch (TimeoutException e) {
+                    Thread current = processorThread;
+                    if ((current == null || !current.isAlive()) && claimed.compareAndSet(false, true)) {
+                        throw new InternalError("MainEventBusProcessor stopped before the task update ran");
+                    }
+                }
+            }
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof RuntimeException cause) {
+                throw cause;
+            }
+            if (e.getCause() instanceof Error cause) {
+                throw cause;
+            }
+            throw new InternalError("Task update failed: " + e.getCause());
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 
     /**
