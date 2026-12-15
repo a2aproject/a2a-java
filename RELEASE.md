@@ -19,11 +19,21 @@ The release process involves:
 - Maven Central account: namespace: `org.a2aproject.sdk`
 
 ### Required Secrets (Repository Maintainers)
-The following secrets must be configured in GitHub repository settings:
+The following secrets must be configured in the GitHub `release` environment
+under **Settings → Environments → release → Environment secrets**:
 - `GPG_SIGNING_KEY`: Private GPG key for artifact signing
 - `GPG_SIGNING_PASSPHRASE`: Passphrase for the GPG key
 - `CENTRAL_TOKEN_USERNAME`: Maven Central username token
 - `CENTRAL_TOKEN_PASSWORD`: Maven Central password token
+
+Require reviewer approval for the `release` environment and restrict its deployment
+rules to release tags matching the publishing workflow. Protect release-tag creation
+and modification with a repository ruleset so only authorized maintainers can select
+the code to publish.
+
+Remove repository-level copies of these secrets and exclude this repository from any
+organization-level copies. Signing and publishing credentials must be available only
+to the release job through this environment.
 
 ## Release Steps
 
@@ -79,20 +89,19 @@ Open PR on GitHub with title: `chore: release 0.4.0.Alpha1`
 
 ### 4. CI Verification
 
-The release profile CI runs in two tiers:
+The release profile CI verifies PRs and pushes without signing or publishing secrets:
 
-**Tier 1** (all PRs, no secrets):
 - ✅ Build succeeds with `-Prelease` profile (`-DskipTests -Dgpg.skip=true -Drelease.auto.publish=false`)
 - ✅ All JavaDoc generation succeeds
 - ✅ JBang version validation passes
 - ✅ No compilation failures
 
-**Tier 2** (allow-listed maintainers and pushes to `main`/`0.3.x`, with secrets):
-- ✅ GPG signing works correctly
-- ✅ Maven Central credentials are valid
-- ✅ Full release profile build succeeds
+Signing and publishing run only for release tags through the protected `release`
+environment. PR verification does not test signing or publishing credentials.
 
-**Important**: Tier 2 only runs for allow-listed actors (see `build-with-release-profile-run.yml`). Fork PRs from other contributors get Tier 1 only.
+If branch protection or rulesets require the previous manually reported
+`Build with -Prelease` status or the `trigger` job, update them to require the
+`Build with -Prelease` job from the **Build with '-Prelease'** workflow instead.
 
 Wait for all CI checks to pass before proceeding.
 
@@ -123,10 +132,11 @@ Pushing the tag triggers **two workflows**:
 
 #### A. Maven Central Deployment (`release-to-maven-central.yml`)
 1. Detects tag (pattern: `v?[0-9]+.[0-9]+.[0-9]+*`)
-2. Checks out the tagged commit
-3. Builds with `-Prelease -DskipTests`
-4. Signs all artifacts with GPG
-5. Deploys to Maven Central with auto-publish
+2. Waits for approval in the protected `release` environment
+3. Checks out the tagged commit
+4. Builds with `-Prelease -DskipTests`
+5. Signs all artifacts with GPG
+6. Deploys to Maven Central with auto-publish
 
 **⏱️ Deployment typically takes 30 minutes**, but can vary.
 
@@ -246,7 +256,7 @@ grep -r "//DEPS org.a2aproject.sdk:" examples/
 
 **Fix**: Repository maintainers - verify secrets in:
 ```
-Settings → Secrets and variables → Actions
+Settings → Environments → release → Environment secrets
 ```
 Check: `GPG_SIGNING_KEY`, `GPG_SIGNING_PASSPHRASE`
 
@@ -266,7 +276,7 @@ https://central.sonatype.com/publishing
 **Fix**: Repository maintainers:
 1. Log in to Maven Central with the GitHub account for the a2asdk user.
 2. Generate new tokens: `User → Generate User Token`
-3. Update secrets: `CENTRAL_TOKEN_USERNAME` and `CENTRAL_TOKEN_PASSWORD`
+3. Update `CENTRAL_TOKEN_USERNAME` and `CENTRAL_TOKEN_PASSWORD` in the `release` environment
 
 ### GitHub release not created
 
@@ -302,22 +312,16 @@ Follow semantic versioning with qualifiers:
 
 ## Workflows Reference
 
-### build-with-release-profile.yml (Tier 1 — Trigger)
+### build-with-release-profile.yml
 - **Triggers**: All PRs, all pushes, manual dispatch
-- **Purpose**: Build with `-Prelease` profile without secrets; upload PR info for Tier 2
+- **Purpose**: Build with `-Prelease` profile without signing or publishing secrets
 - **Catches**: Compilation, javadoc, plugin configuration issues
-
-### build-with-release-profile-run.yml (Tier 2 — Secrets)
-- **Triggers**: `workflow_run` on Tier 1 completion
-- **Purpose**: Full release profile build with GPG signing and Maven Central credential validation
-- **Access**: Allow-listed maintainers, pushes to `main`/`0.3.x`, manual dispatch
-- **Requires**: GPG and Maven Central secrets
 
 ### release-to-maven-central.yml
 - **Triggers**: Tags matching `v?[0-9]+.[0-9]+.[0-9]+*`
 - **Purpose**: Deploy to Maven Central
 - **Duration**: ~30 minutes
-- **Requires**: GPG and Maven Central secrets
+- **Requires**: Approval and GPG and Maven Central secrets from the protected `release` environment
 
 ### create-github-release.yml
 - **Triggers**: Tags matching `v?[0-9]+.[0-9]+.[0-9]+*`
