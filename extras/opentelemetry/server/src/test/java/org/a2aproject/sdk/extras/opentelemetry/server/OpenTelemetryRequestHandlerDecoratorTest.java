@@ -19,11 +19,13 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import io.opentelemetry.api.common.Attributes;
@@ -42,8 +44,11 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Flow;
+import org.a2aproject.sdk.extras.opentelemetry.ProtocolEventKind;
+import org.a2aproject.sdk.extras.opentelemetry.ProtocolLogEmitter;
 import org.a2aproject.sdk.jsonrpc.common.wrappers.ListTasksResult;
 import org.a2aproject.sdk.server.ServerCallContext;
+import org.a2aproject.sdk.server.auth.TaskOperation;
 import org.a2aproject.sdk.server.requesthandlers.RequestHandler;
 import org.a2aproject.sdk.spec.A2AError;
 import org.a2aproject.sdk.spec.A2AMethods;
@@ -72,6 +77,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -156,6 +162,11 @@ class OpenTelemetryRequestHandlerDecoratorTest {
         public TestableOpenTelemetryRequestHandlerDecorator(RequestHandler delegate, Tracer tracer, Meter meter) {
             super(delegate, tracer, meter);
         }
+
+        public TestableOpenTelemetryRequestHandlerDecorator(RequestHandler delegate, Tracer tracer, Meter meter,
+                ProtocolLogEmitter emitter) {
+            super(delegate, tracer, meter, emitter);
+        }
     }
 
 
@@ -182,7 +193,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
             verify(spanBuilder).startSpan();
             verify(span).makeCurrent();
             verify(span).setAttribute(GENAI_RESPONSE, result.toString());
-            verify(span).setStatus(StatusCode.OK);
+            verify(span, never()).setStatus(StatusCode.OK);
             verify(span).end();
             verify(delegate).onGetTask(params, context);
         }
@@ -195,7 +206,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
 
             assertThrows(TaskNotFoundError.class, () -> decorator.onGetTask(params, context));
 
-            verify(span).setAttribute(ERROR_TYPE, error.getMessage());
+            verify(span).setAttribute(ERROR_TYPE, error.getCode().toString());
             verify(span).setStatus(StatusCode.ERROR, error.getMessage());
             verify(span).end();
         }
@@ -215,7 +226,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
             verify(tracer).spanBuilder(A2AMethods.LIST_TASK_METHOD);
             verify(spanBuilder).setAttribute(GENAI_REQUEST, params.toString());
             verify(span).setAttribute(GENAI_RESPONSE, result.toString());
-            verify(span).setStatus(StatusCode.OK);
+            verify(span, never()).setStatus(StatusCode.OK);
             verify(span).end();
         }
 
@@ -227,7 +238,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
 
             assertThrows(InvalidRequestError.class, () -> decorator.onListTasks(params, context));
 
-            verify(span).setAttribute(ERROR_TYPE, error.getMessage());
+            verify(span).setAttribute(ERROR_TYPE, error.getCode().toString());
             verify(span).setStatus(StatusCode.ERROR, error.getMessage());
             verify(span).end();
         }
@@ -253,7 +264,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
             verify(tracer).spanBuilder(A2AMethods.CANCEL_TASK_METHOD);
             verify(spanBuilder).setAttribute(GENAI_REQUEST, params.toString());
             verify(span).setAttribute(GENAI_RESPONSE, result.toString());
-            verify(span).setStatus(StatusCode.OK);
+            verify(span, never()).setStatus(StatusCode.OK);
             verify(span).end();
         }
 
@@ -265,7 +276,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
 
             assertThrows(TaskNotFoundError.class, () -> decorator.onCancelTask(params, context));
 
-            verify(span).setAttribute(ERROR_TYPE, error.getMessage());
+            verify(span).setAttribute(ERROR_TYPE, error.getCode().toString());
             verify(span).setStatus(StatusCode.ERROR, error.getMessage());
             verify(span).end();
         }
@@ -273,6 +284,33 @@ class OpenTelemetryRequestHandlerDecoratorTest {
 
     @Nested
     class MessageSendTests {
+        @Test
+        void onMessageSend_ignoresFailureInResponseLogging() throws A2AError {
+            MessageSendParams params = new MessageSendParams(Message.builder().role(Message.Role.ROLE_USER)
+                    .parts(List.of(new TextPart("message"))).messageId("id").build(), null, null, "");
+            EventKind response = mock(EventKind.class);
+            when(delegate.onMessageSend(params, context)).thenReturn(response);
+            TestableOpenTelemetryRequestHandlerDecorator withLogs = new TestableOpenTelemetryRequestHandlerDecorator(delegate, tracer, meter,
+                    mock(ProtocolLogEmitter.class));
+
+            assertEquals(response, withLogs.onMessageSend(params, context));
+        }
+
+        @Test
+        void onMessageSend_emitsRequestAndResponseWhenEnabled() throws A2AError {
+            Message message = Message.builder().role(Message.Role.ROLE_USER)
+                    .parts(List.of(new TextPart("message"))).messageId("id").build();
+            MessageSendParams params = new MessageSendParams(message, null, null, "");
+            when(delegate.onMessageSend(params, context)).thenReturn(message);
+            ProtocolLogEmitter emitter = mock(ProtocolLogEmitter.class);
+            TestableOpenTelemetryRequestHandlerDecorator withLogs = new TestableOpenTelemetryRequestHandlerDecorator(delegate, tracer, meter, emitter);
+
+            assertEquals(message, withLogs.onMessageSend(params, context));
+
+            verify(emitter).emit("a2a.task.request", A2AMethods.SEND_MESSAGE_METHOD, "inbound", null, params);
+            verify(emitter).emitResponse("a2a.task.response", A2AMethods.SEND_MESSAGE_METHOD, "outbound", message);
+        }
+
         @Test
         void onMessageSend_createsSpanAndDelegatesToHandler() throws A2AError {
             Message message = Message.builder()
@@ -298,7 +336,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
             verify(tracer).spanBuilder(A2AMethods.SEND_MESSAGE_METHOD);
             verify(spanBuilder).setAttribute(GENAI_REQUEST, params.toString());
             verify(span).setAttribute(GENAI_RESPONSE, result.toString());
-            verify(span).setStatus(StatusCode.OK);
+            verify(span, never()).setStatus(StatusCode.OK);
         }
 
         @Test
@@ -316,7 +354,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
 
             assertThrows(InvalidRequestError.class, () -> decorator.onMessageSend(params, context));
 
-            verify(span).setAttribute(ERROR_TYPE, error.getMessage());
+            verify(span).setAttribute(ERROR_TYPE, error.getCode().toString());
             verify(span).setStatus(StatusCode.ERROR, error.getMessage());
             verify(span).end();
         }
@@ -324,6 +362,32 @@ class OpenTelemetryRequestHandlerDecoratorTest {
 
     @Nested
     class MessageSendStreamTests {
+        @Test
+        @SuppressWarnings("unchecked")
+        void streamEmitsEventAndOnlyOneTerminalLog() throws A2AError {
+            Message message = Message.builder().role(Message.Role.ROLE_USER)
+                    .parts(List.of(new TextPart("message"))).messageId("id").build();
+            MessageSendParams params = new MessageSendParams(message, null, null, "");
+            Flow.Publisher<StreamingEventKind> publisher = mock(Flow.Publisher.class);
+            when(delegate.onMessageSendStream(params, context)).thenReturn(publisher);
+            mockEventSpanBuilder(tracer, A2AMethods.SEND_STREAMING_MESSAGE_METHOD + STREAMING_EVENT_SUFFIX, mock(Span.class));
+            mockClosingSpanBuilder(tracer, A2AMethods.SEND_STREAMING_MESSAGE_METHOD + STREAMING_END_SUFFIX, mock(Span.class));
+            ProtocolLogEmitter emitter = mock(ProtocolLogEmitter.class);
+            TestableOpenTelemetryRequestHandlerDecorator withLogs = new TestableOpenTelemetryRequestHandlerDecorator(delegate, tracer, meter, emitter);
+
+            withLogs.onMessageSendStream(params, context).subscribe(mock(Flow.Subscriber.class));
+            ArgumentCaptor<Flow.Subscriber> subscriber = ArgumentCaptor.forClass(Flow.Subscriber.class);
+            verify(publisher).subscribe(subscriber.capture());
+            subscriber.getValue().onNext(message);
+            subscriber.getValue().onComplete();
+            subscriber.getValue().onComplete();
+
+            verify(emitter).emit("a2a.task.request", A2AMethods.SEND_STREAMING_MESSAGE_METHOD, "inbound", null, params);
+            verify(emitter).emit("a2a.task.event", A2AMethods.SEND_STREAMING_MESSAGE_METHOD, "outbound", ProtocolEventKind.MESSAGE, message);
+            verify(emitter, times(1)).emit("a2a.task.stream.end", A2AMethods.SEND_STREAMING_MESSAGE_METHOD,
+                    "outbound", ProtocolEventKind.COMPLETE, null);
+        }
+
         @Test
         void onMessageSendStream_createsSpanAndWrapsPublisher() throws A2AError {
             Message message = Message.builder()
@@ -343,7 +407,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
             verify(tracer).spanBuilder(A2AMethods.SEND_STREAMING_MESSAGE_METHOD);
             verify(spanBuilder).setAttribute(GENAI_REQUEST, params.toString());
             verify(span).setAttribute(GENAI_RESPONSE, "Stream publisher created");
-            verify(span).setStatus(StatusCode.OK);
+            verify(span, never()).setStatus(StatusCode.OK);
             verify(span).end();
         }
 
@@ -362,7 +426,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
 
             assertThrows(InvalidRequestError.class, () -> decorator.onMessageSendStream(params, context));
 
-            verify(span).setAttribute(ERROR_TYPE, error.getMessage());
+            verify(span).setAttribute(ERROR_TYPE, error.getCode().toString());
             verify(span).setStatus(StatusCode.ERROR, error.getMessage());
             verify(span).end();
             verify(streamingHistogram).record(anyDouble(), any(Attributes.class));
@@ -396,8 +460,10 @@ class OpenTelemetryRequestHandlerDecoratorTest {
             otelSubscriber.onComplete();
 
             verify(tracer).spanBuilder(A2AMethods.SEND_STREAMING_MESSAGE_METHOD + STREAMING_END_SUFFIX);
+            verify(closingSpanBuilder).setNoParent();
             verify(closingSpanBuilder).addLink(spanContext);
-            verify(closingSpan).setStatus(StatusCode.OK);
+            verify(closingSpanBuilder).setAttribute("a2a.event.kind", "complete");
+            verify(closingSpan, never()).setStatus(StatusCode.OK);
             verify(closingSpan).end();
             verify(testSubscriber).onComplete();
             verify(streamingHistogram).record(anyDouble(), any(Attributes.class));
@@ -406,6 +472,9 @@ class OpenTelemetryRequestHandlerDecoratorTest {
         @Test
         @SuppressWarnings("unchecked")
         void onMessageSendStream_closingSpan_recordsEventsAndEndsOnError() throws A2AError {
+            ProtocolLogEmitter emitter = mock(ProtocolLogEmitter.class);
+            TestableOpenTelemetryRequestHandlerDecorator withLogs =
+                    new TestableOpenTelemetryRequestHandlerDecorator(delegate, tracer, meter, emitter);
             Message message = Message.builder()
                     .role(Message.Role.ROLE_USER)
                     .parts(List.of(new TextPart("test message")))
@@ -425,9 +494,9 @@ class OpenTelemetryRequestHandlerDecoratorTest {
                     A2AMethods.SEND_STREAMING_MESSAGE_METHOD + STREAMING_EVENT_SUFFIX, eventSpan);
 
             Span closingSpan = mock(Span.class);
-            mockClosingSpanBuilder(tracer, A2AMethods.SEND_STREAMING_MESSAGE_METHOD + STREAMING_END_SUFFIX, closingSpan);
+            SpanBuilder closingSpanBuilder = mockClosingSpanBuilder(tracer, A2AMethods.SEND_STREAMING_MESSAGE_METHOD + STREAMING_END_SUFFIX, closingSpan);
 
-            Flow.Publisher<StreamingEventKind> result = decorator.onMessageSendStream(params, context);
+            Flow.Publisher<StreamingEventKind> result = withLogs.onMessageSendStream(params, context);
 
             Flow.Subscriber<StreamingEventKind> testSubscriber = mock(Flow.Subscriber.class);
             result.subscribe(testSubscriber);
@@ -443,8 +512,15 @@ class OpenTelemetryRequestHandlerDecoratorTest {
             verify(testSubscriber).onNext(eventItem);
             verify(tracer).spanBuilder(A2AMethods.SEND_STREAMING_MESSAGE_METHOD + STREAMING_EVENT_SUFFIX);
             verify(eventSpanBuilder).setSpanKind(SpanKind.SERVER);
+            verify(eventSpanBuilder).setNoParent();
+            verify(eventSpanBuilder).addLink(spanContext);
+            verify(eventSpanBuilder).setAttribute("a2a.event.kind", "message");
             verify(eventSpan).end();
+            verify(closingSpanBuilder).setNoParent();
+            verify(closingSpanBuilder).addLink(spanContext);
             verify(closingSpan).setAttribute(ERROR_TYPE, RuntimeException.class.getName());
+            verify(emitter).emitFailure("a2a.task.stream.end", A2AMethods.SEND_STREAMING_MESSAGE_METHOD,
+                    "outbound", RuntimeException.class.getName(), null);
             verify(closingSpan).setStatus(StatusCode.ERROR, "stream failure");
             verify(closingSpan).end();
             verify(testSubscriber).onError(error);
@@ -464,7 +540,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
             when(delegate.onMessageSendStream(params, context)).thenReturn(publisher);
 
             Span closingSpan = mock(Span.class);
-            mockClosingSpanBuilder(tracer, A2AMethods.SEND_STREAMING_MESSAGE_METHOD + STREAMING_END_SUFFIX, closingSpan);
+            SpanBuilder closingSpanBuilder = mockClosingSpanBuilder(tracer, A2AMethods.SEND_STREAMING_MESSAGE_METHOD + STREAMING_END_SUFFIX, closingSpan);
 
             Flow.Publisher<StreamingEventKind> result = decorator.onMessageSendStream(params, context);
 
@@ -487,7 +563,9 @@ class OpenTelemetryRequestHandlerDecoratorTest {
             subscriptionCaptor.getValue().cancel();
 
             verify(tracer).spanBuilder(A2AMethods.SEND_STREAMING_MESSAGE_METHOD + STREAMING_END_SUFFIX);
-            verify(closingSpan).setStatus(StatusCode.OK);
+            verify(closingSpanBuilder).setNoParent();
+            verify(closingSpanBuilder).addLink(spanContext);
+            verify(closingSpan, never()).setStatus(StatusCode.OK);
             verify(closingSpan).end();
             verify(streamingHistogram).record(anyDouble(), any(Attributes.class));
             // The underlying subscription must also be cancelled
@@ -580,7 +658,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
             verify(tracer, times(2)).spanBuilder(A2AMethods.SEND_STREAMING_MESSAGE_METHOD + STREAMING_EVENT_SUFFIX);
             verify(eventSpanBuilder, times(2)).setSpanKind(SpanKind.SERVER);
             verify(eventSpan, times(2)).end();
-            verify(closingSpan).setStatus(StatusCode.OK);
+            verify(closingSpan, never()).setStatus(StatusCode.OK);
             verify(closingSpan).end();
             verify(testSubscriber).onComplete();
             verify(streamingHistogram).record(anyDouble(), any(Attributes.class));
@@ -624,6 +702,44 @@ class OpenTelemetryRequestHandlerDecoratorTest {
     @Nested
     class SetTaskPushNotificationConfigTests {
         @Test
+        void onSetTaskPushNotificationConfig_emitsRequestAndCompletion() throws A2AError {
+            TaskPushNotificationConfig params = TaskPushNotificationConfig.builder()
+                    .id("config-1").taskId("task-123").url("http://example.com").build();
+            TaskPushNotificationConfig result = TaskPushNotificationConfig.builder()
+                    .id("assigned-id").taskId("task-123").url("http://example.com").build();
+            when(delegate.onCreateTaskPushNotificationConfig(params, context)).thenReturn(result);
+            ProtocolLogEmitter emitter = mock(ProtocolLogEmitter.class);
+            TestableOpenTelemetryRequestHandlerDecorator withLogs =
+                    new TestableOpenTelemetryRequestHandlerDecorator(delegate, tracer, meter, emitter);
+
+            withLogs.onCreateTaskPushNotificationConfig(params, context);
+
+            InOrder order = inOrder(emitter, delegate);
+            order.verify(emitter).emitMetadata("a2a.notification.subscription",
+                    A2AMethods.SET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD, "inbound", ProtocolEventKind.REQUESTED, params);
+            order.verify(delegate).onCreateTaskPushNotificationConfig(params, context);
+            order.verify(emitter).emitMetadata("a2a.notification.subscription",
+                    A2AMethods.SET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD, "outbound", ProtocolEventKind.CREATED, result);
+        }
+
+        @Test
+        void onSetTaskPushNotificationConfig_failureEmitsOnlyRequest() throws A2AError {
+            TaskPushNotificationConfig params = TaskPushNotificationConfig.builder()
+                    .id("config-1").taskId("task-123").url("http://example.com").build();
+            when(delegate.onCreateTaskPushNotificationConfig(params, context)).thenThrow(new InvalidRequestError("Invalid config"));
+            ProtocolLogEmitter emitter = mock(ProtocolLogEmitter.class);
+            TestableOpenTelemetryRequestHandlerDecorator withLogs =
+                    new TestableOpenTelemetryRequestHandlerDecorator(delegate, tracer, meter, emitter);
+
+            assertThrows(InvalidRequestError.class, () -> withLogs.onCreateTaskPushNotificationConfig(params, context));
+
+            verify(emitter).emitMetadata("a2a.notification.subscription",
+                    A2AMethods.SET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD, "inbound", ProtocolEventKind.REQUESTED, params);
+            verify(emitter, never()).emitMetadata(eq("a2a.notification.subscription"),
+                    eq(A2AMethods.SET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD), eq("outbound"), any(), any());
+        }
+
+        @Test
         void onSetTaskPushNotificationConfig_createsSpanAndDelegatesToHandler() throws A2AError {
             TaskPushNotificationConfig params = TaskPushNotificationConfig.builder()
                     .id("config-1").taskId("task-123").url("http://example.com").build();
@@ -637,7 +753,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
             verify(tracer).spanBuilder(A2AMethods.SET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD);
             verify(spanBuilder).setAttribute(GENAI_REQUEST, params.toString());
             verify(span).setAttribute(GENAI_RESPONSE, result.toString());
-            verify(span).setStatus(StatusCode.OK);
+            verify(span, never()).setStatus(StatusCode.OK);
             verify(span).end();
         }
 
@@ -650,7 +766,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
 
             assertThrows(InvalidRequestError.class, () -> decorator.onCreateTaskPushNotificationConfig(params, context));
 
-            verify(span).setAttribute(ERROR_TYPE, error.getMessage());
+            verify(span).setAttribute(ERROR_TYPE, error.getCode().toString());
             verify(span).setStatus(StatusCode.ERROR, error.getMessage());
             verify(span).end();
         }
@@ -671,7 +787,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
             verify(tracer).spanBuilder(A2AMethods.GET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD);
             verify(spanBuilder).setAttribute(GENAI_REQUEST, params.toString());
             verify(span).setAttribute(GENAI_RESPONSE, result.toString());
-            verify(span).setStatus(StatusCode.OK);
+            verify(span, never()).setStatus(StatusCode.OK);
             verify(span).end();
         }
 
@@ -683,7 +799,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
 
             assertThrows(TaskNotFoundError.class, () -> decorator.onGetTaskPushNotificationConfig(params, context));
 
-            verify(span).setAttribute(ERROR_TYPE, error.getMessage());
+            verify(span).setAttribute(ERROR_TYPE, error.getCode().toString());
             verify(span).setStatus(StatusCode.ERROR, error.getMessage());
             verify(span).end();
         }
@@ -703,7 +819,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
             verify(tracer).spanBuilder(A2AMethods.SUBSCRIBE_TO_TASK_METHOD);
             verify(spanBuilder).setAttribute(GENAI_REQUEST, params.toString());
             verify(span).setAttribute(GENAI_RESPONSE, "Stream publisher created");
-            verify(span).setStatus(StatusCode.OK);
+            verify(span, never()).setStatus(StatusCode.OK);
             verify(span).end();
         }
 
@@ -715,7 +831,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
 
             assertThrows(TaskNotFoundError.class, () -> decorator.onSubscribeToTask(params, context));
 
-            verify(span).setAttribute(ERROR_TYPE, error.getMessage());
+            verify(span).setAttribute(ERROR_TYPE, error.getCode().toString());
             verify(span).setStatus(StatusCode.ERROR, error.getMessage());
             verify(span).end();
             verify(streamingHistogram).record(anyDouble(), any(Attributes.class));
@@ -744,8 +860,9 @@ class OpenTelemetryRequestHandlerDecoratorTest {
             otelSubscriber.onComplete();
 
             verify(tracer).spanBuilder(A2AMethods.SUBSCRIBE_TO_TASK_METHOD + STREAMING_END_SUFFIX);
+            verify(closingSpanBuilder).setNoParent();
             verify(closingSpanBuilder).addLink(spanContext);
-            verify(closingSpan).setStatus(StatusCode.OK);
+            verify(closingSpan, never()).setStatus(StatusCode.OK);
             verify(closingSpan).end();
             verify(testSubscriber).onComplete();
             verify(streamingHistogram).record(anyDouble(), any(Attributes.class));
@@ -786,6 +903,8 @@ class OpenTelemetryRequestHandlerDecoratorTest {
             verify(testSubscriber).onNext(eventItem);
             verify(tracer).spanBuilder(A2AMethods.SUBSCRIBE_TO_TASK_METHOD + STREAMING_EVENT_SUFFIX);
             verify(eventSpanBuilder).setSpanKind(SpanKind.SERVER);
+            verify(eventSpanBuilder).setNoParent();
+            verify(eventSpanBuilder).addLink(spanContext);
             verify(eventSpan).end();
             verify(closingSpan).setAttribute(ERROR_TYPE, RuntimeException.class.getName());
             verify(closingSpan).setStatus(StatusCode.ERROR, "subscribe failure");
@@ -825,7 +944,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
             subscriptionCaptor.getValue().cancel();
 
             verify(tracer).spanBuilder(A2AMethods.SUBSCRIBE_TO_TASK_METHOD + STREAMING_END_SUFFIX);
-            verify(closingSpan).setStatus(StatusCode.OK);
+            verify(closingSpan, never()).setStatus(StatusCode.OK);
             verify(closingSpan).end();
             verify(streamingHistogram).record(anyDouble(), any(Attributes.class));
             verify(rawSubscription).cancel();
@@ -846,7 +965,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
             verify(tracer).spanBuilder(A2AMethods.LIST_TASK_PUSH_NOTIFICATION_CONFIG_METHOD);
             verify(spanBuilder).setAttribute(GENAI_REQUEST, params.toString());
             verify(span).setAttribute(GENAI_RESPONSE, result.toString());
-            verify(span).setStatus(StatusCode.OK);
+            verify(span, never()).setStatus(StatusCode.OK);
             verify(span).end();
         }
 
@@ -858,7 +977,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
 
             assertThrows(InvalidRequestError.class, () -> decorator.onListTaskPushNotificationConfigs(params, context));
 
-            verify(span).setAttribute(ERROR_TYPE, error.getMessage());
+            verify(span).setAttribute(ERROR_TYPE, error.getCode().toString());
             verify(span).setStatus(StatusCode.ERROR, error.getMessage());
             verify(span).end();
         }
@@ -866,6 +985,41 @@ class OpenTelemetryRequestHandlerDecoratorTest {
 
     @Nested
     class DeleteTaskPushNotificationConfigTests {
+        @Test
+        void onDeleteTaskPushNotificationConfig_emitsRequestAndCompletion() throws A2AError {
+            DeleteTaskPushNotificationConfigParams params =
+                    new DeleteTaskPushNotificationConfigParams("task-123", "config-123");
+            ProtocolLogEmitter emitter = mock(ProtocolLogEmitter.class);
+            TestableOpenTelemetryRequestHandlerDecorator withLogs =
+                    new TestableOpenTelemetryRequestHandlerDecorator(delegate, tracer, meter, emitter);
+
+            withLogs.onDeleteTaskPushNotificationConfig(params, context);
+
+            InOrder order = inOrder(emitter, delegate);
+            order.verify(emitter).emitMetadata("a2a.notification.subscription",
+                    A2AMethods.DELETE_TASK_PUSH_NOTIFICATION_CONFIG_METHOD, "inbound", ProtocolEventKind.REQUESTED, params);
+            order.verify(delegate).onDeleteTaskPushNotificationConfig(params, context);
+            order.verify(emitter).emitMetadata("a2a.notification.subscription",
+                    A2AMethods.DELETE_TASK_PUSH_NOTIFICATION_CONFIG_METHOD, "outbound", ProtocolEventKind.DELETED, params);
+        }
+
+        @Test
+        void onDeleteTaskPushNotificationConfig_failureEmitsOnlyRequest() throws A2AError {
+            DeleteTaskPushNotificationConfigParams params =
+                    new DeleteTaskPushNotificationConfigParams("task-123", "config-123");
+            doThrow(new TaskNotFoundError()).when(delegate).onDeleteTaskPushNotificationConfig(params, context);
+            ProtocolLogEmitter emitter = mock(ProtocolLogEmitter.class);
+            TestableOpenTelemetryRequestHandlerDecorator withLogs =
+                    new TestableOpenTelemetryRequestHandlerDecorator(delegate, tracer, meter, emitter);
+
+            assertThrows(TaskNotFoundError.class, () -> withLogs.onDeleteTaskPushNotificationConfig(params, context));
+
+            verify(emitter).emitMetadata("a2a.notification.subscription",
+                    A2AMethods.DELETE_TASK_PUSH_NOTIFICATION_CONFIG_METHOD, "inbound", ProtocolEventKind.REQUESTED, params);
+            verify(emitter, never()).emitMetadata(eq("a2a.notification.subscription"),
+                    eq(A2AMethods.DELETE_TASK_PUSH_NOTIFICATION_CONFIG_METHOD), eq("outbound"), any(), any());
+        }
+
         @Test
         void onDeleteTaskPushNotificationConfig_createsSpanAndDelegatesToHandler() throws A2AError {
             DeleteTaskPushNotificationConfigParams params = new DeleteTaskPushNotificationConfigParams("task-123", "config-123");
@@ -875,7 +1029,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
 
             verify(tracer).spanBuilder(A2AMethods.DELETE_TASK_PUSH_NOTIFICATION_CONFIG_METHOD);
             verify(spanBuilder).setAttribute(GENAI_REQUEST, params.toString());
-            verify(span).setStatus(StatusCode.OK);
+            verify(span, never()).setStatus(StatusCode.OK);
             verify(span, never()).setAttribute(eq(GENAI_RESPONSE), anyString());
             verify(span).end();
         }
@@ -888,10 +1042,22 @@ class OpenTelemetryRequestHandlerDecoratorTest {
 
             assertThrows(TaskNotFoundError.class, () -> decorator.onDeleteTaskPushNotificationConfig(params, context));
 
-            verify(span).setAttribute(ERROR_TYPE, error.getMessage());
+            verify(span).setAttribute(ERROR_TYPE, error.getCode().toString());
             verify(span).setStatus(StatusCode.ERROR, error.getMessage());
             verify(span).end();
         }
+    }
+
+    @Test
+    void authorizeTaskAccessDelegatesWithoutInferringAnAuthorizationDecision() throws A2AError {
+        ProtocolLogEmitter emitter = mock(ProtocolLogEmitter.class);
+        TestableOpenTelemetryRequestHandlerDecorator withLogs =
+                new TestableOpenTelemetryRequestHandlerDecorator(delegate, tracer, meter, emitter);
+
+        withLogs.authorizeTaskAccess(null, context, TaskOperation.MESSAGE_SEND_STREAM);
+
+        verify(delegate).authorizeTaskAccess(null, context, TaskOperation.MESSAGE_SEND_STREAM);
+        verifyNoInteractions(emitter);
     }
 
     @Nested
@@ -925,7 +1091,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
 
             otelSubscriber.onComplete();
 
-            verify(closingSpan).setStatus(StatusCode.OK);
+            verify(closingSpan, never()).setStatus(StatusCode.OK);
             verify(closingSpan).end();
             verify(testSubscriber).onComplete();
             verify(streamingHistogram, never()).record(anyDouble(), any(Attributes.class));
@@ -1029,7 +1195,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
             verify(spanBuilder).setSpanKind(SpanKind.SERVER);
             verify(spanBuilder).setAttribute(GENAI_REQUEST, params.toString());
             verify(span).setAttribute(GENAI_RESPONSE, result.toString());
-            verify(span).setStatus(StatusCode.OK);
+            verify(span, never()).setStatus(StatusCode.OK);
         }
     }
 }

@@ -1,5 +1,23 @@
 package org.a2aproject.sdk.extras.opentelemetry.server;
 
+import static org.a2aproject.sdk.extras.opentelemetry.A2AObservabilityNames.A2A_EVENT_KIND;
+import static org.a2aproject.sdk.extras.opentelemetry.A2AObservabilityNames.A2A_EVENT_NOTIFICATION_SUBSCRIPTION;
+import static org.a2aproject.sdk.extras.opentelemetry.A2AObservabilityNames.A2A_EVENT_OPERATION_REQUEST;
+import static org.a2aproject.sdk.extras.opentelemetry.A2AObservabilityNames.A2A_EVENT_OPERATION_RESPONSE;
+import static org.a2aproject.sdk.extras.opentelemetry.A2AObservabilityNames.A2A_EVENT_TASK_REQUEST;
+import static org.a2aproject.sdk.extras.opentelemetry.A2AObservabilityNames.A2A_EVENT_TASK_RESPONSE;
+import static org.a2aproject.sdk.extras.opentelemetry.A2AObservabilityNames.A2A_EVENT_TASK_STREAM_END;
+import static org.a2aproject.sdk.extras.opentelemetry.A2AObservabilityNames.A2A_EVENT_TASK_SUBSCRIPTION;
+import static org.a2aproject.sdk.extras.opentelemetry.A2AObservabilityNames.A2A_KIND_CANCEL;
+import static org.a2aproject.sdk.extras.opentelemetry.A2AObservabilityNames.A2A_KIND_COMPLETE;
+import static org.a2aproject.sdk.extras.opentelemetry.A2AObservabilityNames.A2A_KIND_CREATED;
+import static org.a2aproject.sdk.extras.opentelemetry.A2AObservabilityNames.A2A_KIND_DELETED;
+import static org.a2aproject.sdk.extras.opentelemetry.A2AObservabilityNames.A2A_KIND_ERROR;
+import static org.a2aproject.sdk.extras.opentelemetry.A2AObservabilityNames.A2A_KIND_REQUESTED;
+import static org.a2aproject.sdk.extras.opentelemetry.A2AObservabilityNames.A2A_KIND_SUCCESS;
+import static org.a2aproject.sdk.extras.opentelemetry.A2AObservabilityNames.A2A_LOG_DIRECTION_INBOUND;
+import static org.a2aproject.sdk.extras.opentelemetry.A2AObservabilityNames.A2A_LOG_DIRECTION_OUTBOUND;
+import static org.a2aproject.sdk.extras.opentelemetry.A2AObservabilityNames.A2A_METHOD_NAME;
 import static org.a2aproject.sdk.extras.opentelemetry.A2AObservabilityNames.ERROR_TYPE;
 import static org.a2aproject.sdk.extras.opentelemetry.A2AObservabilityNames.EXTRACT_REQUEST_SYS_PROPERTY;
 import static org.a2aproject.sdk.extras.opentelemetry.A2AObservabilityNames.EXTRACT_RESPONSE_SYS_PROPERTY;
@@ -28,6 +46,7 @@ import io.opentelemetry.api.trace.SpanContext;
 import io.opentelemetry.api.trace.SpanKind;
 import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.api.trace.Tracer;
+import io.opentelemetry.context.Context;
 import io.opentelemetry.context.Scope;
 import jakarta.annotation.Priority;
 import jakarta.decorator.Decorator;
@@ -38,7 +57,11 @@ import jakarta.inject.Inject;
 import java.util.Map;
 import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 import java.util.logging.Logger;
+import org.a2aproject.sdk.extras.opentelemetry.A2ASpanAttributes;
+import org.a2aproject.sdk.extras.opentelemetry.ProtocolEventKind;
+import org.a2aproject.sdk.extras.opentelemetry.ProtocolLogEmitter;
 import org.a2aproject.sdk.extras.opentelemetry.StreamingEventAttributes;
 import org.a2aproject.sdk.jsonrpc.common.wrappers.ListTasksResult;
 import org.a2aproject.sdk.server.ServerCallContext;
@@ -97,6 +120,16 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
     @Inject
     private Instance<Meter> meterInstance;
 
+    @Inject
+    private Instance<ProtocolLogEmitter> protocolLogEmitterInstance;
+
+    /**
+     * Memoized supplier for the optional protocol log emitter.
+     * {@code null} until first call to {@link #emitter()} (CDI path); set directly by test constructors.
+     */
+    @Nullable
+    private volatile Supplier<@Nullable ProtocolLogEmitter> emitterSupplier;
+
     @Nullable
     private volatile DoubleHistogram streamingDurationHistogram;
 
@@ -124,9 +157,54 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
      * @param meter optional meter for streaming duration histogram; null disables metrics
      */
     public OpenTelemetryRequestHandlerDecorator(RequestHandler delegate, Tracer tracer, @Nullable Meter meter) {
+        this(delegate, tracer, meter, null);
+    }
+
+    /**
+     * Constructor for testing with metrics and protocol logging.
+     *
+     * @param delegate request handler to instrument
+     * @param tracer tracer used for server spans
+     * @param meter optional meter for streaming duration metrics
+     * @param protocolLogEmitter optional protocol log emitter
+     */
+    public OpenTelemetryRequestHandlerDecorator(RequestHandler delegate, Tracer tracer, @Nullable Meter meter,
+            @Nullable ProtocolLogEmitter protocolLogEmitter) {
         this.delegate = delegate;
         this.tracer = tracer;
+        this.emitterSupplier = () -> protocolLogEmitter;
         this.streamingDurationHistogram = buildStreamingDurationHistogram(meter);
+    }
+
+    @Nullable
+    private ProtocolLogEmitter emitter() {
+        Supplier<@Nullable ProtocolLogEmitter> s = emitterSupplier;
+        if (s == null) {
+            synchronized (this) {
+                if ((s = emitterSupplier) == null) {
+                    emitterSupplier = s = ProtocolLogEmitters.lazy(protocolLogEmitterInstance);
+                }
+            }
+        }
+        return s.get();
+    }
+
+    /** Logs a protocol event with payload capture enabled. */
+    private void logProtocolEvent(String event, String operation, String direction, @Nullable ProtocolEventKind kind,
+            @Nullable Object payload) {
+        ProtocolLogEmitter emitter = emitter();
+        if (emitter != null) {
+            emitter.emit(event, operation, direction, kind, payload);
+        }
+    }
+
+    /** Logs a protocol event with only metadata (no payload capture). */
+    private void logProtocolMetadata(String event, String operation, String direction, @Nullable ProtocolEventKind kind,
+            @Nullable Object payload) {
+        ProtocolLogEmitter emitter = emitter();
+        if (emitter != null) {
+            emitter.emitMetadata(event, operation, direction, kind, payload);
+        }
     }
 
     @Nullable
@@ -154,9 +232,10 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
 
     @Override
     public Task onGetTask(TaskQueryParams params, ServerCallContext context) throws A2AError {
-        var spanBuilder = tracer.spanBuilder(A2AMethods.GET_TASK_METHOD)
+        SpanBuilder spanBuilder = tracer.spanBuilder(A2AMethods.GET_TASK_METHOD)
                 .setSpanKind(SpanKind.SERVER)
                 .setAttribute(GENAI_OPERATION_NAME, A2AMethods.GET_TASK_METHOD);
+        spanBuilder.setAttribute(A2A_METHOD_NAME, A2AMethods.GET_TASK_METHOD);
 
         if (params.id() != null) {
             spanBuilder.setAttribute(GENAI_TASK_ID, params.id());
@@ -165,21 +244,26 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
             spanBuilder.setAttribute(GENAI_REQUEST, params.toString());
         }
 
+        A2ASpanAttributes.request(spanBuilder, params, true);
         applyTransportAttributes(spanBuilder, context);
         Span span = spanBuilder.startSpan();
 
         try (Scope scope = span.makeCurrent()) {
+            logProtocolMetadata(A2A_EVENT_TASK_REQUEST, A2AMethods.GET_TASK_METHOD,
+                    A2A_LOG_DIRECTION_INBOUND, null, params);
             Task result = delegate.onGetTask(params, context);
+            A2ASpanAttributes.response(span, params, result);
 
             if (result != null && extractResponse()) {
                 span.setAttribute(GENAI_RESPONSE, result.toString());
             }
 
-            span.setStatus(StatusCode.OK);
+            logProtocolMetadata(A2A_EVENT_TASK_RESPONSE, A2AMethods.GET_TASK_METHOD,
+                    A2A_LOG_DIRECTION_OUTBOUND, ProtocolEventKind.TASK, result);
             return result;
-        } catch (A2AError error) {
-            span.setAttribute(ERROR_TYPE, error.getMessage());
-            span.setStatus(StatusCode.ERROR, error.getMessage());
+        } catch (RuntimeException error) {
+            A2ASpanAttributes.response(span, params, null);
+            recordProtocolFailure(span, A2A_EVENT_TASK_RESPONSE, A2AMethods.GET_TASK_METHOD, params, error);
             throw error;
         } finally {
             span.end();
@@ -188,9 +272,10 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
 
     @Override
     public ListTasksResult onListTasks(ListTasksParams params, ServerCallContext context) throws A2AError {
-        var spanBuilder = tracer.spanBuilder(A2AMethods.LIST_TASK_METHOD)
+        SpanBuilder spanBuilder = tracer.spanBuilder(A2AMethods.LIST_TASK_METHOD)
                 .setSpanKind(SpanKind.SERVER)
                 .setAttribute(GENAI_OPERATION_NAME, A2AMethods.LIST_TASK_METHOD);
+        spanBuilder.setAttribute(A2A_METHOD_NAME, A2AMethods.LIST_TASK_METHOD);
 
         if (extractRequest()) {
             spanBuilder.setAttribute(GENAI_REQUEST, params.toString());
@@ -198,21 +283,28 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
         if (params.contextId() != null) {
             spanBuilder.setAttribute(GENAI_CONTEXT_ID, params.contextId());
         }
+        A2ASpanAttributes.request(spanBuilder, params, true);
         applyTransportAttributes(spanBuilder, context);
         Span span = spanBuilder.startSpan();
 
         try (Scope scope = span.makeCurrent()) {
+            logProtocolMetadata(A2A_EVENT_TASK_REQUEST, A2AMethods.LIST_TASK_METHOD,
+                    A2A_LOG_DIRECTION_INBOUND, null, params);
             ListTasksResult result = delegate.onListTasks(params, context);
+            A2ASpanAttributes.listResponse(span, params, result != null ? result.tasks() : null);
 
             if (result != null && extractResponse()) {
                 span.setAttribute(GENAI_RESPONSE, result.toString());
             }
 
-            span.setStatus(StatusCode.OK);
+            ProtocolLogEmitter logEmitter = emitter();
+            if (logEmitter != null && result != null) {
+                logEmitter.emitTaskListResponse(A2A_LOG_DIRECTION_OUTBOUND, params, result.tasks().size());
+            }
             return result;
-        } catch (A2AError error) {
-            span.setAttribute(ERROR_TYPE, error.getMessage());
-            span.setStatus(StatusCode.ERROR, error.getMessage());
+        } catch (RuntimeException error) {
+            A2ASpanAttributes.listResponse(span, params, null);
+            recordProtocolFailure(span, A2A_EVENT_TASK_RESPONSE, A2AMethods.LIST_TASK_METHOD, params, error);
             throw error;
         } finally {
             span.end();
@@ -221,9 +313,10 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
 
     @Override
     public Task onCancelTask(CancelTaskParams params, ServerCallContext context) throws A2AError {
-        var spanBuilder = tracer.spanBuilder(A2AMethods.CANCEL_TASK_METHOD)
+        SpanBuilder spanBuilder = tracer.spanBuilder(A2AMethods.CANCEL_TASK_METHOD)
                 .setSpanKind(SpanKind.SERVER)
                 .setAttribute(GENAI_OPERATION_NAME, A2AMethods.CANCEL_TASK_METHOD);
+        spanBuilder.setAttribute(A2A_METHOD_NAME, A2AMethods.CANCEL_TASK_METHOD);
 
         if (params.id() != null) {
             spanBuilder.setAttribute(GENAI_TASK_ID, params.id());
@@ -232,21 +325,26 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
             spanBuilder.setAttribute(GENAI_REQUEST, params.toString());
         }
 
+        A2ASpanAttributes.request(spanBuilder, params, true);
         applyTransportAttributes(spanBuilder, context);
         Span span = spanBuilder.startSpan();
 
         try (Scope scope = span.makeCurrent()) {
+            logProtocolMetadata(A2A_EVENT_TASK_REQUEST, A2AMethods.CANCEL_TASK_METHOD,
+                    A2A_LOG_DIRECTION_INBOUND, null, params);
             Task result = delegate.onCancelTask(params, context);
+            A2ASpanAttributes.response(span, params, result);
 
             if (result != null && extractResponse()) {
                 span.setAttribute(GENAI_RESPONSE, result.toString());
             }
 
-            span.setStatus(StatusCode.OK);
+            logProtocolMetadata(A2A_EVENT_TASK_RESPONSE, A2AMethods.CANCEL_TASK_METHOD,
+                    A2A_LOG_DIRECTION_OUTBOUND, ProtocolEventKind.TASK, result);
             return result;
-        } catch (A2AError error) {
-            span.setAttribute(ERROR_TYPE, error.getMessage());
-            span.setStatus(StatusCode.ERROR, error.getMessage());
+        } catch (RuntimeException error) {
+            A2ASpanAttributes.response(span, params, null);
+            recordProtocolFailure(span, A2A_EVENT_TASK_RESPONSE, A2AMethods.CANCEL_TASK_METHOD, params, error);
             throw error;
         } finally {
             span.end();
@@ -255,9 +353,10 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
 
     @Override
     public EventKind onMessageSend(MessageSendParams params, ServerCallContext context) throws A2AError {
-        var spanBuilder = tracer.spanBuilder(A2AMethods.SEND_MESSAGE_METHOD)
+        SpanBuilder spanBuilder = tracer.spanBuilder(A2AMethods.SEND_MESSAGE_METHOD)
                 .setSpanKind(SpanKind.SERVER)
                 .setAttribute(GENAI_OPERATION_NAME, A2AMethods.SEND_MESSAGE_METHOD);
+        spanBuilder.setAttribute(A2A_METHOD_NAME, A2AMethods.SEND_MESSAGE_METHOD);
 
         if (params.message() != null) {
             if (params.message().taskId() != null) {
@@ -281,21 +380,30 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
             spanBuilder.setAttribute(GENAI_REQUEST, params.toString());
         }
 
+        A2ASpanAttributes.request(spanBuilder, params, true);
         applyTransportAttributes(spanBuilder, context);
         Span span = spanBuilder.startSpan();
 
         try (Scope scope = span.makeCurrent()) {
+            logProtocolEvent(A2A_EVENT_TASK_REQUEST, A2AMethods.SEND_MESSAGE_METHOD,
+                    A2A_LOG_DIRECTION_INBOUND, null, params);
             EventKind result = delegate.onMessageSend(params, context);
+            A2ASpanAttributes.response(span, params, result);
+
+            ProtocolLogEmitter emitter = emitter();
+            if (result != null && emitter != null) {
+                emitter.emitResponse(A2A_EVENT_TASK_RESPONSE, A2AMethods.SEND_MESSAGE_METHOD,
+                        A2A_LOG_DIRECTION_OUTBOUND, result);
+            }
 
             if (result != null && extractResponse()) {
                 span.setAttribute(GENAI_RESPONSE, result.toString());
             }
 
-            span.setStatus(StatusCode.OK);
             return result;
-        } catch (A2AError error) {
-            span.setAttribute(ERROR_TYPE, error.getMessage());
-            span.setStatus(StatusCode.ERROR, error.getMessage());
+        } catch (RuntimeException error) {
+            A2ASpanAttributes.response(span, params, null);
+            recordProtocolFailure(span, A2A_EVENT_TASK_RESPONSE, A2AMethods.SEND_MESSAGE_METHOD, params, error);
             throw error;
         } finally {
             span.end();
@@ -304,9 +412,10 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
 
     @Override
     public Flow.Publisher<StreamingEventKind> onMessageSendStream(MessageSendParams params, ServerCallContext context) throws A2AError {
-        var spanBuilder = tracer.spanBuilder(A2AMethods.SEND_STREAMING_MESSAGE_METHOD)
+        SpanBuilder spanBuilder = tracer.spanBuilder(A2AMethods.SEND_STREAMING_MESSAGE_METHOD)
                 .setSpanKind(SpanKind.SERVER)
                 .setAttribute(GENAI_OPERATION_NAME, A2AMethods.SEND_STREAMING_MESSAGE_METHOD);
+        spanBuilder.setAttribute(A2A_METHOD_NAME, A2AMethods.SEND_STREAMING_MESSAGE_METHOD);
 
         if (params.message() != null) {
             if (params.message().taskId() != null) {
@@ -330,27 +439,27 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
             spanBuilder.setAttribute(GENAI_REQUEST, params.toString());
         }
 
+        A2ASpanAttributes.request(spanBuilder, params, false);
         applyTransportAttributes(spanBuilder, context);
         Span span = spanBuilder.startSpan();
         long startNanos = System.nanoTime();
 
         try (Scope scope = span.makeCurrent()) {
+            logProtocolEvent(A2A_EVENT_TASK_REQUEST, A2AMethods.SEND_STREAMING_MESSAGE_METHOD,
+                    A2A_LOG_DIRECTION_INBOUND, null, params);
             Flow.Publisher<StreamingEventKind> result = delegate.onMessageSendStream(params, context);
 
             if (extractResponse()) {
                 span.setAttribute(GENAI_RESPONSE, "Stream publisher created");
             }
 
-            span.setStatus(StatusCode.OK);
-            SpanContext spanContext = span.getSpanContext();
             return new OpenTelemetryStreamPublisher(result,
                     new StreamingSpanConfig(tracer, A2AMethods.SEND_STREAMING_MESSAGE_METHOD,
-                            spanContext, streamingDurationHistogram(), startNanos));
-        } catch (A2AError error) {
+                            streamingDurationHistogram(), startNanos, Context.current(), span.getSpanContext(), emitter()));
+        } catch (RuntimeException error) {
             StreamingEventAttributes.recordDuration(streamingDurationHistogram(),
                     startNanos, A2AMethods.SEND_STREAMING_MESSAGE_METHOD, false);
-            span.setAttribute(ERROR_TYPE, error.getMessage());
-            span.setStatus(StatusCode.ERROR, error.getMessage());
+            recordProtocolFailure(span, A2A_EVENT_TASK_STREAM_END, A2AMethods.SEND_STREAMING_MESSAGE_METHOD, params, error);
             throw error;
         } finally {
             span.end();
@@ -359,9 +468,10 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
 
     @Override
     public TaskPushNotificationConfig onCreateTaskPushNotificationConfig(TaskPushNotificationConfig params, ServerCallContext context) throws A2AError {
-        var spanBuilder = tracer.spanBuilder(A2AMethods.SET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD)
+        SpanBuilder spanBuilder = tracer.spanBuilder(A2AMethods.SET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD)
                 .setSpanKind(SpanKind.SERVER)
                 .setAttribute(GENAI_OPERATION_NAME, A2AMethods.SET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD);
+        spanBuilder.setAttribute(A2A_METHOD_NAME, A2AMethods.SET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD);
 
         if (params.taskId() != null) {
             spanBuilder.setAttribute(GENAI_TASK_ID, params.taskId());
@@ -373,21 +483,28 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
             spanBuilder.setAttribute(GENAI_REQUEST, params.toString());
         }
 
+        A2ASpanAttributes.request(spanBuilder, params, true);
         applyTransportAttributes(spanBuilder, context);
         Span span = spanBuilder.startSpan();
 
         try (Scope scope = span.makeCurrent()) {
+            logProtocolMetadata(A2A_EVENT_NOTIFICATION_SUBSCRIPTION,
+                    A2AMethods.SET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD, A2A_LOG_DIRECTION_INBOUND,
+                    A2A_KIND_REQUESTED, params);
             TaskPushNotificationConfig result = delegate.onCreateTaskPushNotificationConfig(params, context);
+            A2ASpanAttributes.response(span, params, result);
 
             if (result != null && extractResponse()) {
                 span.setAttribute(GENAI_RESPONSE, result.toString());
             }
 
-            span.setStatus(StatusCode.OK);
+            logProtocolMetadata(A2A_EVENT_NOTIFICATION_SUBSCRIPTION,
+                    A2AMethods.SET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD, A2A_LOG_DIRECTION_OUTBOUND,
+                    A2A_KIND_CREATED, result);
             return result;
-        } catch (A2AError error) {
-            span.setAttribute(ERROR_TYPE, error.getMessage());
-            span.setStatus(StatusCode.ERROR, error.getMessage());
+        } catch (RuntimeException error) {
+            A2ASpanAttributes.response(span, params, null);
+            recordProtocolFailure(span, A2A_EVENT_NOTIFICATION_SUBSCRIPTION, A2AMethods.SET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD, params, error);
             throw error;
         } finally {
             span.end();
@@ -396,9 +513,10 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
 
     @Override
     public TaskPushNotificationConfig onGetTaskPushNotificationConfig(GetTaskPushNotificationConfigParams params, ServerCallContext context) throws A2AError {
-        var spanBuilder = tracer.spanBuilder(A2AMethods.GET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD)
+        SpanBuilder spanBuilder = tracer.spanBuilder(A2AMethods.GET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD)
                 .setSpanKind(SpanKind.SERVER)
                 .setAttribute(GENAI_OPERATION_NAME, A2AMethods.GET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD);
+        spanBuilder.setAttribute(A2A_METHOD_NAME, A2AMethods.GET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD);
 
         if (params.taskId() != null) {
             spanBuilder.setAttribute(GENAI_TASK_ID, params.taskId());
@@ -410,21 +528,26 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
             spanBuilder.setAttribute(GENAI_REQUEST, params.toString());
         }
 
+        A2ASpanAttributes.request(spanBuilder, params, true);
         applyTransportAttributes(spanBuilder, context);
         Span span = spanBuilder.startSpan();
 
         try (Scope scope = span.makeCurrent()) {
+            logProtocolMetadata(A2A_EVENT_OPERATION_REQUEST, A2AMethods.GET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD,
+                    A2A_LOG_DIRECTION_INBOUND, null, params);
             TaskPushNotificationConfig result = delegate.onGetTaskPushNotificationConfig(params, context);
+            A2ASpanAttributes.response(span, params, result);
 
             if (result != null && extractResponse()) {
                 span.setAttribute(GENAI_RESPONSE, result.toString());
             }
 
-            span.setStatus(StatusCode.OK);
+            logProtocolMetadata(A2A_EVENT_OPERATION_RESPONSE, A2AMethods.GET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD,
+                    A2A_LOG_DIRECTION_OUTBOUND, A2A_KIND_SUCCESS, result);
             return result;
-        } catch (A2AError error) {
-            span.setAttribute(ERROR_TYPE, error.getMessage());
-            span.setStatus(StatusCode.ERROR, error.getMessage());
+        } catch (RuntimeException error) {
+            A2ASpanAttributes.response(span, params, null);
+            recordProtocolFailure(span, A2A_EVENT_OPERATION_RESPONSE, A2AMethods.GET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD, params, error);
             throw error;
         } finally {
             span.end();
@@ -433,9 +556,10 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
 
     @Override
     public Flow.Publisher<StreamingEventKind> onSubscribeToTask(TaskIdParams params, ServerCallContext context) throws A2AError {
-        var spanBuilder = tracer.spanBuilder(A2AMethods.SUBSCRIBE_TO_TASK_METHOD)
+        SpanBuilder spanBuilder = tracer.spanBuilder(A2AMethods.SUBSCRIBE_TO_TASK_METHOD)
                 .setSpanKind(SpanKind.SERVER)
                 .setAttribute(GENAI_OPERATION_NAME, A2AMethods.SUBSCRIBE_TO_TASK_METHOD);
+        spanBuilder.setAttribute(A2A_METHOD_NAME, A2AMethods.SUBSCRIBE_TO_TASK_METHOD);
 
         if (params.id() != null) {
             spanBuilder.setAttribute(GENAI_TASK_ID, params.id());
@@ -444,27 +568,27 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
             spanBuilder.setAttribute(GENAI_REQUEST, params.toString());
         }
 
+        A2ASpanAttributes.request(spanBuilder, params, false);
         applyTransportAttributes(spanBuilder, context);
         Span span = spanBuilder.startSpan();
         long startNanos = System.nanoTime();
 
         try (Scope scope = span.makeCurrent()) {
+            logProtocolEvent(A2A_EVENT_TASK_SUBSCRIPTION, A2AMethods.SUBSCRIBE_TO_TASK_METHOD,
+                    A2A_LOG_DIRECTION_INBOUND, null, params);
             Flow.Publisher<StreamingEventKind> result = delegate.onSubscribeToTask(params, context);
 
             if (extractResponse()) {
                 span.setAttribute(GENAI_RESPONSE, "Stream publisher created");
             }
 
-            span.setStatus(StatusCode.OK);
-            SpanContext spanContext = span.getSpanContext();
             return new OpenTelemetryStreamPublisher(result,
                     new StreamingSpanConfig(tracer, A2AMethods.SUBSCRIBE_TO_TASK_METHOD,
-                            spanContext, streamingDurationHistogram(), startNanos));
-        } catch (A2AError error) {
+                            streamingDurationHistogram(), startNanos, Context.current(), span.getSpanContext(), emitter()));
+        } catch (RuntimeException error) {
             StreamingEventAttributes.recordDuration(streamingDurationHistogram(),
                     startNanos, A2AMethods.SUBSCRIBE_TO_TASK_METHOD, false);
-            span.setAttribute(ERROR_TYPE, error.getMessage());
-            span.setStatus(StatusCode.ERROR, error.getMessage());
+            recordProtocolFailure(span, A2A_EVENT_TASK_STREAM_END, A2AMethods.SUBSCRIBE_TO_TASK_METHOD, params, error);
             throw error;
         } finally {
             span.end();
@@ -473,9 +597,10 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
 
     @Override
     public ListTaskPushNotificationConfigsResult onListTaskPushNotificationConfigs(ListTaskPushNotificationConfigsParams params, ServerCallContext context) throws A2AError {
-        var spanBuilder = tracer.spanBuilder(A2AMethods.LIST_TASK_PUSH_NOTIFICATION_CONFIG_METHOD)
+        SpanBuilder spanBuilder = tracer.spanBuilder(A2AMethods.LIST_TASK_PUSH_NOTIFICATION_CONFIG_METHOD)
                 .setSpanKind(SpanKind.SERVER)
                 .setAttribute(GENAI_OPERATION_NAME, A2AMethods.LIST_TASK_PUSH_NOTIFICATION_CONFIG_METHOD);
+        spanBuilder.setAttribute(A2A_METHOD_NAME, A2AMethods.LIST_TASK_PUSH_NOTIFICATION_CONFIG_METHOD);
 
         if (extractRequest()) {
             spanBuilder.setAttribute(GENAI_REQUEST, params.toString());
@@ -484,21 +609,24 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
             spanBuilder.setAttribute(GENAI_TASK_ID, params.id());
         }
 
+        A2ASpanAttributes.request(spanBuilder, params, false);
         applyTransportAttributes(spanBuilder, context);
         Span span = spanBuilder.startSpan();
 
         try (Scope scope = span.makeCurrent()) {
+            logProtocolMetadata(A2A_EVENT_OPERATION_REQUEST, A2AMethods.LIST_TASK_PUSH_NOTIFICATION_CONFIG_METHOD,
+                    A2A_LOG_DIRECTION_INBOUND, null, params);
             ListTaskPushNotificationConfigsResult result = delegate.onListTaskPushNotificationConfigs(params, context);
 
             if (result != null && extractResponse()) {
                 span.setAttribute(GENAI_RESPONSE, result.toString());
             }
 
-            span.setStatus(StatusCode.OK);
+            logProtocolMetadata(A2A_EVENT_OPERATION_RESPONSE, A2AMethods.LIST_TASK_PUSH_NOTIFICATION_CONFIG_METHOD,
+                    A2A_LOG_DIRECTION_OUTBOUND, A2A_KIND_SUCCESS, params);
             return result;
-        } catch (A2AError error) {
-            span.setAttribute(ERROR_TYPE, error.getMessage());
-            span.setStatus(StatusCode.ERROR, error.getMessage());
+        } catch (RuntimeException error) {
+            recordProtocolFailure(span, A2A_EVENT_OPERATION_RESPONSE, A2AMethods.LIST_TASK_PUSH_NOTIFICATION_CONFIG_METHOD, params, error);
             throw error;
         } finally {
             span.end();
@@ -507,9 +635,10 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
 
     @Override
     public void onDeleteTaskPushNotificationConfig(DeleteTaskPushNotificationConfigParams params, ServerCallContext context) throws A2AError {
-        var spanBuilder = tracer.spanBuilder(A2AMethods.DELETE_TASK_PUSH_NOTIFICATION_CONFIG_METHOD)
+        SpanBuilder spanBuilder = tracer.spanBuilder(A2AMethods.DELETE_TASK_PUSH_NOTIFICATION_CONFIG_METHOD)
                 .setSpanKind(SpanKind.SERVER)
                 .setAttribute(GENAI_OPERATION_NAME, A2AMethods.DELETE_TASK_PUSH_NOTIFICATION_CONFIG_METHOD);
+        spanBuilder.setAttribute(A2A_METHOD_NAME, A2AMethods.DELETE_TASK_PUSH_NOTIFICATION_CONFIG_METHOD);
 
         if (extractRequest()) {
             spanBuilder.setAttribute(GENAI_REQUEST, params.toString());
@@ -517,14 +646,20 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
         if (params.taskId() != null) {
             spanBuilder.setAttribute(GENAI_TASK_ID, params.taskId());
         }
+        A2ASpanAttributes.request(spanBuilder, params, false);
         applyTransportAttributes(spanBuilder, context);
         Span span = spanBuilder.startSpan();
         try (Scope scope = span.makeCurrent()) {
+            logProtocolMetadata(A2A_EVENT_NOTIFICATION_SUBSCRIPTION,
+                    A2AMethods.DELETE_TASK_PUSH_NOTIFICATION_CONFIG_METHOD, A2A_LOG_DIRECTION_INBOUND,
+                    A2A_KIND_REQUESTED, params);
             delegate.onDeleteTaskPushNotificationConfig(params, context);
-            span.setStatus(StatusCode.OK);
-        } catch (A2AError error) {
-            span.setAttribute(ERROR_TYPE, error.getMessage());
-            span.setStatus(StatusCode.ERROR, error.getMessage());
+            logProtocolMetadata(A2A_EVENT_NOTIFICATION_SUBSCRIPTION,
+                    A2AMethods.DELETE_TASK_PUSH_NOTIFICATION_CONFIG_METHOD,
+                    A2A_LOG_DIRECTION_OUTBOUND, A2A_KIND_DELETED, params);
+
+        } catch (RuntimeException error) {
+            recordProtocolFailure(span, A2A_EVENT_NOTIFICATION_SUBSCRIPTION, A2AMethods.DELETE_TASK_PUSH_NOTIFICATION_CONFIG_METHOD, params, error);
             throw error;
         } finally {
             span.end();
@@ -535,6 +670,18 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
     public void authorizeTaskAccess(@Nullable String requestedTaskId, ServerCallContext context,
             TaskOperation operation) throws A2AError {
         delegate.authorizeTaskAccess(requestedTaskId, context, operation);
+    }
+
+    private void recordProtocolFailure(Span span, String event, String operation, Object request, Throwable error) {
+        String errorType = A2ASpanAttributes.errorType(error);
+        span.setAttribute(ERROR_TYPE, errorType);
+        span.setStatus(StatusCode.ERROR, error.getMessage());
+        ProtocolLogEmitter logEmitter = emitter();
+        if (logEmitter != null) {
+            try (Scope scope = span.makeCurrent()) {
+                logEmitter.emitFailure(event, operation, A2A_LOG_DIRECTION_OUTBOUND, errorType, request);
+            }
+        }
     }
 
     private boolean extractRequest() {
@@ -557,8 +704,9 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
         }
     }
 
-    private record StreamingSpanConfig(Tracer tracer, String spanName, SpanContext parentSpanContext,
-            @Nullable DoubleHistogram streamingDurationHistogram, long startNanos) {}
+    private record StreamingSpanConfig(Tracer tracer, String spanName,
+            @Nullable DoubleHistogram streamingDurationHistogram, long startNanos, Context context, SpanContext requestSpanContext,
+            @Nullable ProtocolLogEmitter emitter) {}
 
     private static class OpenTelemetryStreamPublisher implements Flow.Publisher<StreamingEventKind> {
 
@@ -603,10 +751,13 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
                         recordStreamingDuration(true);
                         Span closingSpan = config.tracer().spanBuilder(config.spanName() + STREAMING_END_SUFFIX)
                                 .setSpanKind(SpanKind.SERVER)
-                                .addLink(config.parentSpanContext())
+                                .setAttribute(A2A_EVENT_KIND, A2A_KIND_CANCEL.value())
+                                .setNoParent()
+                                .addLink(config.requestSpanContext())
                                 .startSpan();
-                        try (Scope ignored = closingSpan.makeCurrent()) {
-                            closingSpan.setStatus(StatusCode.OK);
+                        try (Scope ignored = config.context().with(closingSpan).makeCurrent()) {
+                            logEvent(A2A_EVENT_TASK_STREAM_END, A2A_KIND_CANCEL, null);
+
                         } finally {
                             closingSpan.end();
                         }
@@ -618,15 +769,17 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
 
         @Override
         public void onNext(StreamingEventKind item) {
+            ProtocolEventKind eventKind = ProtocolEventKind.fromProtocolKind(item.kind());
             SpanBuilder builder = config.tracer().spanBuilder(config.spanName() + STREAMING_EVENT_SUFFIX)
                     .setSpanKind(SpanKind.SERVER)
-                    .addLink(config.parentSpanContext())
-                    .setAttribute(GENAI_STREAMING_EVENT, item.kind());
+                    .setAttribute(A2A_EVENT_KIND, eventKind.value())
+                    .setAttribute(GENAI_STREAMING_EVENT, eventKind.value());
             StreamingEventAttributes.apply(builder, item);
-            Span span = builder.startSpan();
-            try (Scope ignored = span.makeCurrent()) {
+            Span span = builder.setNoParent().addLink(config.requestSpanContext()).startSpan();
+            try (Scope ignored = config.context().with(span).makeCurrent()) {
+                logEvent(ProtocolLogEmitter.streamingEventName(item), eventKind, item);
                 delegate.onNext(item);
-                span.setStatus(StatusCode.OK);
+
             } catch (Throwable t) {
                 span.recordException(t);
                 span.setStatus(StatusCode.ERROR);
@@ -645,11 +798,19 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
             recordStreamingDuration(false);
             Span closingSpan = config.tracer().spanBuilder(config.spanName() + STREAMING_END_SUFFIX)
                     .setSpanKind(SpanKind.SERVER)
-                    .addLink(config.parentSpanContext())
+                    .setAttribute(A2A_EVENT_KIND, A2A_KIND_ERROR.value())
+                    .setNoParent()
+                    .addLink(config.requestSpanContext())
                     .startSpan();
-            try (Scope ignored = closingSpan.makeCurrent()) {
-                closingSpan.setAttribute(ERROR_TYPE, throwable.getClass().getName());
+            try (Scope ignored = config.context().with(closingSpan).makeCurrent()) {
+                String errorType = A2ASpanAttributes.errorType(throwable);
+                closingSpan.setAttribute(ERROR_TYPE, errorType);
                 closingSpan.setStatus(StatusCode.ERROR, throwable.getMessage());
+                ProtocolLogEmitter emitter = config.emitter();
+                if (emitter != null) {
+                    emitter.emitFailure(A2A_EVENT_TASK_STREAM_END, config.spanName(), A2A_LOG_DIRECTION_OUTBOUND,
+                            errorType, null);
+                }
                 delegate.onError(throwable);
             } catch (Throwable t) {
                 closingSpan.recordException(t);
@@ -667,11 +828,14 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
             recordStreamingDuration(true);
             Span closingSpan = config.tracer().spanBuilder(config.spanName() + STREAMING_END_SUFFIX)
                     .setSpanKind(SpanKind.SERVER)
-                    .addLink(config.parentSpanContext())
+                    .setAttribute(A2A_EVENT_KIND, A2A_KIND_COMPLETE.value())
+                    .setNoParent()
+                    .addLink(config.requestSpanContext())
                     .startSpan();
-            try (Scope ignored = closingSpan.makeCurrent()) {
+            try (Scope ignored = config.context().with(closingSpan).makeCurrent()) {
+                logEvent(A2A_EVENT_TASK_STREAM_END, A2A_KIND_COMPLETE, null);
                 delegate.onComplete();
-                closingSpan.setStatus(StatusCode.OK);
+
             } catch (Throwable t) {
                 closingSpan.recordException(t);
                 closingSpan.setStatus(StatusCode.ERROR);
@@ -684,6 +848,12 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
         private void recordStreamingDuration(boolean success) {
             StreamingEventAttributes.recordDuration(config.streamingDurationHistogram(),
                     config.startNanos(), config.spanName(), success);
+        }
+
+        private void logEvent(String event, ProtocolEventKind kind, @Nullable Object payload) {
+            if (config.emitter() != null) {
+                config.emitter().emit(event, config.spanName(), A2A_LOG_DIRECTION_OUTBOUND, kind, payload);
+            }
         }
     }
 }
