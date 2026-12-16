@@ -2,6 +2,7 @@ package org.a2aproject.sdk.grpc.mapper;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import java.util.List;
 import java.util.Map;
 
 import org.a2aproject.sdk.spec.AuthorizationCodeOAuthFlow;
@@ -59,5 +60,20 @@ class OAuthFlowsMapperTest {
                 .deviceCode(new DeviceCodeOAuthFlow("https://auth.example.com/device", "https://auth.example.com/token",
                         null, SCOPES))
                 .build()).getDeviceCode().getRefreshUrl());
+    }
+
+    @Test
+    void flowsWithoutRefreshUrlSurviveProtoRoundTrip() {
+        List<OAuthFlows> flows = List.of(
+                OAuthFlows.builder().authorizationCode(new AuthorizationCodeOAuthFlow(
+                        "https://auth.example.com/authorize", null, SCOPES, "https://auth.example.com/token", false)).build(),
+                OAuthFlows.builder().clientCredentials(new ClientCredentialsOAuthFlow(
+                        null, SCOPES, "https://auth.example.com/token")).build(),
+                OAuthFlows.builder().deviceCode(new DeviceCodeOAuthFlow(
+                        "https://auth.example.com/device", "https://auth.example.com/token", null, SCOPES)).build());
+
+        for (OAuthFlows flow : flows) {
+            assertEquals(flow, OAuthFlowsMapper.INSTANCE.fromProto(OAuthFlowsMapper.INSTANCE.toProto(flow)));
+        }
     }
 }
