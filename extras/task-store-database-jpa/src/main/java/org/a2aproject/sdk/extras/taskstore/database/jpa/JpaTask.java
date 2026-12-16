@@ -29,6 +29,12 @@ public class JpaTask {
     @Column(name = "status_timestamp")
     private Instant statusTimestamp;
 
+    @Column(name = "status_timestamp_seconds", nullable = false)
+    private long statusTimestampSeconds;
+
+    @Column(name = "status_timestamp_nanos", nullable = false)
+    private int statusTimestampNanos;
+
     @Column(name = "task_data", columnDefinition = "TEXT", nullable = false)
     private String taskJson;
 
@@ -166,7 +172,10 @@ public class JpaTask {
         this.state = taskState.name();
         // Extract status timestamp for efficient querying and sorting
         // Truncate to milliseconds for keyset pagination consistency (pageToken uses millis)
-        this.statusTimestamp = task.status().timestamp().toInstant().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+        Instant timestamp = task.status().timestamp().toInstant();
+        this.statusTimestamp = timestamp.truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+        this.statusTimestampSeconds = timestamp.getEpochSecond();
+        this.statusTimestampNanos = timestamp.getNano();
     }
 
     /**

@@ -76,10 +76,50 @@ CREATE TABLE a2a_tasks (
     context_id VARCHAR(255),
     state VARCHAR(255),
     status_timestamp TIMESTAMP,
+    status_timestamp_seconds BIGINT NOT NULL,
+    status_timestamp_nanos INTEGER NOT NULL,
     task_data TEXT NOT NULL,
     finalized_at TIMESTAMP
 );
 ```
+
+The store uses `status_timestamp_seconds` and `status_timestamp_nanos` to apply
+the inclusive `statusTimestampAfter` filter at full nanosecond precision. It
+keeps `status_timestamp` truncated to milliseconds for ordering and existing
+page tokens. The in-memory store compares the original timestamp directly.
+
+#### Migrating an existing task table
+
+Stop task writes before migrating and start the updated store only after the
+migration is complete. Add `status_timestamp_seconds BIGINT` and
+`status_timestamp_nanos INTEGER` as nullable columns, then backfill both from
+each task's timestamp in `task_data`. The existing `status_timestamp` cannot be
+used for the backfill because it has already been truncated.
+
+For example, use the SDK's JSON deserializer and an `EntityManager` in a
+transaction:
+
+```java
+List<Object[]> rows = entityManager.createNativeQuery(
+        "SELECT task_id, task_data FROM a2a_tasks WHERE status_timestamp_seconds IS NULL OR status_timestamp_nanos IS NULL")
+        .getResultList();
+for (Object[] row : rows) {
+    Task task = JsonUtil.fromJson((String) row[1], Task.class);
+    Instant timestamp = task.status().timestamp().toInstant();
+    entityManager.createNativeQuery("UPDATE a2a_tasks SET status_timestamp_seconds = ?1, "
+            + "status_timestamp_nanos = ?2 WHERE task_id = ?3")
+            .setParameter(1, timestamp.getEpochSecond())
+            .setParameter(2, timestamp.getNano())
+            .setParameter(3, row[0])
+            .executeUpdate();
+}
+```
+
+Import `java.time.Instant`, `java.util.List`, `org.a2aproject.sdk.spec.Task`,
+and `org.a2aproject.sdk.jsonrpc.common.json.JsonUtil`. Process large tables in
+batches. Verify that both columns are populated for every row, then apply
+`NOT NULL` using your database's DDL. Keep `status_timestamp` unchanged so
+existing page tokens continue to use the same ordering.
 
 ### 4. Ownership schema and authorization selection
 
