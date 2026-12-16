@@ -352,6 +352,43 @@ public class JpaDatabaseTaskStoreTest {
 
     @Test
     @Transactional
+    public void testFractionalTimestampFilterAndPagination() {
+        OffsetDateTime cutoff = OffsetDateTime.parse("2026-01-01T12:00:00.123456789Z");
+        for (int offset = -1; offset <= 2; offset++) {
+            Task task = Task.builder()
+                    .id("fraction-" + (offset + 1))
+                    .contextId("context-fractional-cutoff")
+                    .status(new TaskStatus(TaskState.TASK_STATE_WORKING, null, cutoff.plusNanos(offset)))
+                    .build();
+            taskStore.save(task, false);
+        }
+        entityManager.flush();
+        entityManager.clear();
+
+        ListTasksParams firstParams = ListTasksParams.builder()
+                .contextId("context-fractional-cutoff")
+                .statusTimestampAfter(cutoff.toInstant())
+                .pageSize(2)
+                .build();
+        ListTasksResult first = taskStore.list(firstParams, null);
+        assertEquals(3, first.totalSize());
+        assertEquals(List.of("fraction-1", "fraction-2"), first.tasks().stream().map(Task::id).toList());
+        assertNotNull(first.nextPageToken());
+
+        ListTasksParams secondParams = ListTasksParams.builder()
+                .contextId("context-fractional-cutoff")
+                .statusTimestampAfter(cutoff.toInstant())
+                .pageSize(2)
+                .pageToken(first.nextPageToken())
+                .build();
+        ListTasksResult second = taskStore.list(secondParams, null);
+        assertEquals(3, second.totalSize());
+        assertEquals(List.of("fraction-3"), second.tasks().stream().map(Task::id).toList());
+        assertNull(second.nextPageToken());
+    }
+
+    @Test
+    @Transactional
     public void testListTasksEmpty() {
         // List with specific context that has no tasks
         ListTasksParams params = ListTasksParams.builder()

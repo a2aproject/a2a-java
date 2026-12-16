@@ -461,7 +461,9 @@ public class JpaDatabaseTaskStore implements TaskStore, TaskStateProvider {
             sb.append(" AND t.state = :state");
         }
         if (params.statusTimestampAfter() != null) {
-            sb.append(" AND t.statusTimestamp >= :statusTimestampAfter");
+            sb.append(" AND (t.statusTimestampSeconds > :statusTimestampSeconds"
+                    + " OR (t.statusTimestampSeconds = :statusTimestampSeconds"
+                    + " AND t.statusTimestampNanos >= :statusTimestampNanos))");
         }
         return sb.toString();
     }
@@ -560,7 +562,8 @@ public class JpaDatabaseTaskStore implements TaskStore, TaskStateProvider {
             query.setParameter("state", params.status().name());
         }
         if (params.statusTimestampAfter() != null) {
-            query.setParameter("statusTimestampAfter", params.statusTimestampAfter());
+            query.setParameter("statusTimestampSeconds", params.statusTimestampAfter().getEpochSecond());
+            query.setParameter("statusTimestampNanos", params.statusTimestampAfter().getNano());
         }
     }
 

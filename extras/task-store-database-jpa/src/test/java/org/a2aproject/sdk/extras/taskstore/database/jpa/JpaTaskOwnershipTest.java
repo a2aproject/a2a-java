@@ -87,7 +87,8 @@ class JpaTaskOwnershipTest {
                 start.await(20, TimeUnit.SECONDS);
                 QuarkusTransaction.requiringNew().run(() -> {
                     new JpaTaskAuthorizationProvider(repository).recordOwnership(context(subject), id, TaskOperation.LIST_TASKS);
-                    em.createNativeQuery("INSERT INTO a2a_tasks(task_id, task_data) VALUES (:id, '{}')")
+                    em.createNativeQuery("INSERT INTO a2a_tasks(task_id, task_data, status_timestamp_seconds, "
+                            + "status_timestamp_nanos) VALUES (:id, '{}', 0, 0)")
                             .setParameter("id", id + subject).executeUpdate();
                 });
                 return subject;
