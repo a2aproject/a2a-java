@@ -20,10 +20,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Generate Roq Site
         uses: quarkiverse/quarkus-roq@d0bdb4255f4dcc3ddd218c83f9dd19faa823ac31 # v1.1
+        env:
+          # Roq's generated static-file registry exceeds the JVM class-size limit with all Javadocs.
+          SITE_IGNORED_FILES: '*/apidocs/**'
         with:
           site-directory: ./docs/
           github-pages: 'false'
           site-url: https://a2aproject.github.io/a2a-java
+      - name: Copy published Javadocs
+        run: .github/scripts/copy-published-javadocs.sh docs/public docs/target/roq
       - name: Create latest documentation alias
         run: .github/scripts/create-latest-alias.sh docs/data/versions docs/target/roq
       - name: Setup Pages
