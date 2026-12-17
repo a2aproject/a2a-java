@@ -28,12 +28,7 @@ jobs:
           github-pages: 'false'
           site-url: https://a2aproject.github.io/a2a-java
       - name: Copy published Javadocs
-        run: |
-          for apidocs in docs/public/*/apidocs; do
-            version=$(basename "$(dirname "$apidocs")")
-            mkdir -p "docs/target/roq/$version"
-            cp -R "$apidocs" "docs/target/roq/$version/"
-          done
+        run: .github/scripts/copy-published-javadocs.sh docs/public docs/target/roq
       - name: Create latest documentation alias
         run: .github/scripts/create-latest-alias.sh docs/data/versions docs/target/roq
       - name: Setup Pages
