@@ -228,7 +228,6 @@ public class AgentExecutorProducer {
                     .setStreaming(call.getStreaming() || isGrpc(call.getTransport()))
                     .setUseClientPreference(true);
 
-            TaskPushNotificationConfig pushConfig = null;
             if (call.hasPushNotification()) {
                 String url = call.getPushNotification().getUrl();
                 if (url.isEmpty()) {
@@ -237,12 +236,12 @@ public class AgentExecutorProducer {
                 if (!url.startsWith("http://") && !url.startsWith("https://")) {
                     url = "http://" + url;
                 }
-                pushConfig = TaskPushNotificationConfig.builder()
-                        .id(UUID.randomUUID().toString())
-                        .url(url + "/notifications")
-                        .token("itk-token")
-                        .build();
-                configBuilder.setTaskPushNotificationConfig(pushConfig);
+                configBuilder.setTaskPushNotificationConfig(
+                        TaskPushNotificationConfig.builder()
+                                .id(UUID.randomUUID().toString())
+                                .url(url + "/notifications")
+                                .token("itk-token")
+                                .build());
             }
 
             var clientBuilder = Client.builder(remoteCard)
@@ -286,7 +285,7 @@ public class AgentExecutorProducer {
             });
 
             try (Client client = clientBuilder.build()) {
-                client.sendMessage(wrappedMsg, pushConfig, null, null);
+                client.sendMessage(wrappedMsg, (TaskPushNotificationConfig) null, null, null);
                 LOGGER.info("Received responses from {}", call.getAgentCardUri());
                 return resultFuture.get(TASK_TIMEOUT_SECONDS, TimeUnit.SECONDS);
             }

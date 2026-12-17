@@ -130,8 +130,9 @@ public abstract class AbstractClient implements AutoCloseable {
      * if an error occurs during streaming.
      *
      * @param request the message
-     * @param pushNotificationConfiguration the push notification configuration that should be
-     *                                      used if the streaming approach is used
+     * @param pushNotificationConfiguration the push notification configuration to send with the message;
+     *                                      {@code null} uses the configured client push notification
+     *                                      configuration
      * @param metadata the optional metadata to include when sending the message
      * @throws A2AClientException if sending the message fails for any reason
      */
@@ -150,8 +151,9 @@ public abstract class AbstractClient implements AutoCloseable {
      * if an error occurs during streaming.
      *
      * @param request the message
-     * @param pushNotificationConfiguration the push notification configuration that should be
-     *                                      used if the streaming approach is used
+     * @param pushNotificationConfiguration the push notification configuration to send with the message;
+     *                                      {@code null} uses the configured client push notification
+     *                                      configuration
      * @param metadata the optional metadata to include when sending the message
      * @param context optional client call context for the request
      * @throws A2AClientException if sending the message fails for any reason

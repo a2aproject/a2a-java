@@ -185,6 +185,15 @@ import org.jspecify.annotations.Nullable;
  */
 public class Client extends AbstractClient {
 
+    /**
+     * Pass as the push notification configuration of
+     * {@link #sendMessage(Message, TaskPushNotificationConfig, Map, ClientCallContext)} to send the
+     * message without one, even when {@link ClientConfig#getTaskPushNotificationConfig()} is set.
+     * Only this instance is recognized; it is never sent to the agent.
+     */
+    public static final TaskPushNotificationConfig NO_PUSH_NOTIFICATION_CONFIG =
+            TaskPushNotificationConfig.builder().url("about:blank").build();
+
     private final ClientConfig clientConfig;
     private final ClientTransport clientTransport;
     private AgentCard agentCard;
@@ -275,6 +284,11 @@ public class Client extends AbstractClient {
      * client.sendMessage(userMessage, pushConfig, null, null);
      * }</pre>
      * <p>
+     * <b>Without push notifications</b>, even when {@link ClientConfig#getTaskPushNotificationConfig()} is set:
+     * <pre>{@code
+     * client.sendMessage(userMessage, Client.NO_PUSH_NOTIFICATION_CONFIG, null, null);
+     * }</pre>
+     * <p>
      * <b>With metadata:</b>
      * <pre>{@code
      * Map<String, Object> metadata = Map.of(
@@ -285,7 +299,9 @@ public class Client extends AbstractClient {
      * }</pre>
      *
      * @param request the message to send (required)
-     * @param pushNotificationConfiguration webhook configuration for task updates (optional)
+     * @param pushNotificationConfiguration webhook configuration for task updates (optional); {@code null} uses
+     *                                      {@link ClientConfig#getTaskPushNotificationConfig()}, and
+     *                                      {@link #NO_PUSH_NOTIFICATION_CONFIG} sends none
      * @param metadata custom metadata to attach to the request (optional)
      * @param context custom call context for request interceptors (optional)
      * @throws A2AClientException if the message cannot be sent or if the agent returns an error
@@ -297,7 +313,15 @@ public class Client extends AbstractClient {
                             @Nullable TaskPushNotificationConfig pushNotificationConfiguration,
                             @Nullable Map<String, Object> metadata,
                             @Nullable ClientCallContext context) throws A2AClientException {
-        MessageSendConfiguration messageSendConfiguration = createMessageSendConfiguration(pushNotificationConfiguration);
+        @Nullable TaskPushNotificationConfig pushConfig;
+        if (pushNotificationConfiguration == NO_PUSH_NOTIFICATION_CONFIG) {
+            pushConfig = null;
+        } else if (pushNotificationConfiguration == null) {
+            pushConfig = clientConfig.getTaskPushNotificationConfig();
+        } else {
+            pushConfig = pushNotificationConfiguration;
+        }
+        MessageSendConfiguration messageSendConfiguration = createMessageSendConfiguration(pushConfig);
         MessageSendParams messageSendParams = MessageSendParams.builder()
                 .message(request)
                 .configuration(messageSendConfiguration)
