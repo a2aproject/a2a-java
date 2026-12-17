@@ -2,12 +2,14 @@ package org.a2aproject.sdk.compat03.server.grpc.quarkus;
 
 import java.util.concurrent.TimeUnit;
 
+import org.a2aproject.sdk.client.transport.grpc.binding.GrpcTargetBinding;
 import org.a2aproject.sdk.compat03.client.ClientBuilder_v0_3;
 import org.a2aproject.sdk.compat03.client.transport.grpc.GrpcTransport_v0_3;
 import org.a2aproject.sdk.compat03.client.transport.grpc.GrpcTransportConfigBuilder_v0_3;
 import org.a2aproject.sdk.compat03.client.transport.spi.interceptors.auth.AuthInterceptor_v0_3;
 import org.a2aproject.sdk.compat03.conversion.AbstractA2AServerWithAuthTest_v0_3;
 import org.a2aproject.sdk.compat03.conversion.AuthTestProfile_v0_3;
+import org.a2aproject.sdk.server.util.GrpcTestEndpoint;
 import org.a2aproject.sdk.compat03.spec.TransportProtocol_v0_3;
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
@@ -25,7 +27,7 @@ public class QuarkusA2AGrpc_v0_3_WithAuthTest extends AbstractA2AServerWithAuthT
     private static ManagedChannel unauthenticatedChannel;
 
     public QuarkusA2AGrpc_v0_3_WithAuthTest() {
-        super(8081);
+        super(GrpcTestEndpoint.PORT);
     }
 
     @Override
@@ -35,23 +37,27 @@ public class QuarkusA2AGrpc_v0_3_WithAuthTest extends AbstractA2AServerWithAuthT
 
     @Override
     protected String getTransportUrl() {
-        return "localhost:8081";
+        return GrpcTestEndpoint.AUTHORITY;
     }
 
     @Override
     protected void configureTransportWithAuth(ClientBuilder_v0_3 builder) {
         AuthInterceptor_v0_3 authInterceptor = new AuthInterceptor_v0_3(
-                (schemeName, context) -> BASIC_AUTH_SCHEME_NAME.equals(schemeName) ? getEncodedCredentials() : null
+                (destination, schemeName, context) -> getTransportUrl().equals(destination) && BASIC_AUTH_SCHEME_NAME.equals(schemeName) ? getEncodedCredentials() : null
         );
 
         builder.withTransport(GrpcTransport_v0_3.class, new GrpcTransportConfigBuilder_v0_3()
-                .channelFactory(target -> {
+                .channelBindingFactory(target -> {
+                    if (!getTransportUrl().equals(target)) {
+                        throw new IllegalArgumentException("Unknown target");
+                    }
                     authenticatedChannel = ManagedChannelBuilder
                             .forTarget(target)
                             .usePlaintext()
                             .build();
-                    return authenticatedChannel;
+                    return new GrpcTargetBinding(authenticatedChannel, getTransportUrl(), authenticatedChannel.authority());
                 })
+                .allowInsecureAuthentication(true)
                 .addInterceptor(authInterceptor));
     }
 

@@ -109,11 +109,11 @@ class JSONRPCRoutingWireTest {
             };
             var credentials = new CredentialService() {
                 @Override
-                public @Nullable String getCredential(String scheme, @Nullable ClientCallContext context) {
+                public @Nullable String getCredential(String destination, String scheme, @Nullable ClientCallContext context) {
                     throw new AssertionError("tenant-aware lookup expected");
                 }
                 @Override
-                public @Nullable String getCredential(String scheme, @Nullable String tenant, @Nullable ClientCallContext context) {
+                public @Nullable String getCredential(String destination, @Nullable String tenant, String scheme, @Nullable ClientCallContext context) {
                     return Map.of("tenant-a", "token-a", "tenant-b", "token-b").get(tenant);
                 }
             };

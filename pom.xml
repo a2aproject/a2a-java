@@ -120,6 +120,11 @@
             </dependency>
             <dependency>
                 <groupId>${project.groupId}</groupId>
+                <artifactId>a2a-java-sdk-client-transport-grpc-common</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>${project.groupId}</groupId>
                 <artifactId>a2a-java-sdk-client-transport-rest</artifactId>
                 <version>${project.version}</version>
             </dependency>
@@ -570,6 +575,9 @@
                     <groupId>org.apache.maven.plugins</groupId>
                     <artifactId>maven-javadoc-plugin</artifactId>
                     <version>${maven-javadoc-plugin.version}</version>
+                    <configuration>
+                        <excludePackageNames>org.a2aproject.sdk.common.internal:org.a2aproject.sdk.client.transport.grpc.internal</excludePackageNames>
+                    </configuration>
                     <executions>
                         <execution>
                             <id>attach-javadocs</id>
@@ -715,6 +723,7 @@
         <!-- Core SDK modules -->
         <module>client/base</module>
         <module>client/transport/grpc</module>
+        <module>client/transport/grpc-common</module>
         <module>client/transport/jsonrpc</module>
         <module>client/transport/rest</module>
         <module>client/transport/spi</module>
@@ -843,7 +852,7 @@
                         <artifactId>maven-javadoc-plugin</artifactId>
                         <configuration>
                             <outputDirectory>${project.basedir}/docs/public/dev</outputDirectory>
-                            <excludePackageNames>org.a2aproject.sdk.testutils:org.a2aproject.sdk.bom.test</excludePackageNames>
+                            <excludePackageNames>org.a2aproject.sdk.testutils:org.a2aproject.sdk.bom.test:org.a2aproject.sdk.common.internal:org.a2aproject.sdk.client.transport.grpc.internal</excludePackageNames>
                             <skippedModules>a2a-java-sdk-itk,a2a-java-sdk-opentelemetry-integration-tests</skippedModules>
                             <source>17</source>
                             <doclint>none</doclint>

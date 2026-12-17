@@ -131,12 +131,23 @@ public final class ClientRequestInterceptors {
         if (request.interceptors() != null) {
             for (ClientCallInterceptor interceptor : request.interceptors()) {
                 if (!(interceptor instanceof ClientRoutingInterceptor)) {
-                    call = interceptor.intercept(request.methodName(), call.getPayload(), call.getHeaders(),
+                    String destination = request.destination();
+                    if (interceptor instanceof org.a2aproject.sdk.client.transport.spi.interceptors.auth.AuthInterceptor auth
+                            && destination != null) {
+                        destination = auth.httpCredentialDestination(destination);
+                    }
+                    call = interceptor.intercept(destination, request.methodName(), call.getPayload(), call.getHeaders(),
                             request.agentCard(), request.context(), selectedTenant);
                     Object canonicalPayload = request.validateTenant().apply(call.getPayload(), selectedTenant);
                     if (canonicalPayload != call.getPayload()) {
                         call = new PayloadAndHeaders(canonicalPayload, call.getHeaders());
                     }
+                }
+            }
+            for (ClientCallInterceptor interceptor : request.interceptors()) {
+                if (interceptor instanceof org.a2aproject.sdk.client.transport.spi.interceptors.auth.AuthInterceptor auth
+                        && request.destination() != null) {
+                    auth.requireHttpAuthority(request.destination(), call.getHeaders());
                 }
             }
         }

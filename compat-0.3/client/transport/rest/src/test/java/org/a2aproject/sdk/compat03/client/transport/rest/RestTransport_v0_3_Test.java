@@ -22,6 +22,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockserver.model.HttpRequest.request;
 import static org.mockserver.model.HttpResponse.response;
 
+import com.google.gson.JsonParser;
+import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -38,12 +40,12 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.logging.Logger;
 import java.util.stream.Stream;
-
-import com.google.gson.JsonParser;
-import com.sun.net.httpserver.HttpServer;
+import org.a2aproject.sdk.client.http.HttpEndpoint;
 import org.a2aproject.sdk.compat03.client.transport.spi.interceptors.ClientCallContext_v0_3;
 import org.a2aproject.sdk.compat03.client.transport.spi.interceptors.ClientCallInterceptor_v0_3;
 import org.a2aproject.sdk.compat03.client.transport.spi.interceptors.PayloadAndHeaders_v0_3;
+import org.a2aproject.sdk.compat03.client.transport.spi.interceptors.auth.AuthInterceptor_v0_3;
+import org.a2aproject.sdk.compat03.client.transport.spi.interceptors.auth.InMemoryContextCredentialService_v0_3;
 import org.a2aproject.sdk.compat03.grpc.CancelTaskRequest;
 import org.a2aproject.sdk.compat03.grpc.CreateTaskPushNotificationConfigRequest;
 import org.a2aproject.sdk.compat03.grpc.DeleteTaskPushNotificationConfigRequest;
@@ -64,13 +66,14 @@ import org.a2aproject.sdk.compat03.spec.FilePart_v0_3;
 import org.a2aproject.sdk.compat03.spec.FileWithBytes_v0_3;
 import org.a2aproject.sdk.compat03.spec.FileWithUri_v0_3;
 import org.a2aproject.sdk.compat03.spec.GetTaskPushNotificationConfigParams_v0_3;
+import org.a2aproject.sdk.compat03.spec.HTTPAuthSecurityScheme_v0_3;
 import org.a2aproject.sdk.compat03.spec.InvalidParamsError_v0_3;
 import org.a2aproject.sdk.compat03.spec.ListTaskPushNotificationConfigParams_v0_3;
 import org.a2aproject.sdk.compat03.spec.MessageSendConfiguration_v0_3;
 import org.a2aproject.sdk.compat03.spec.MessageSendParams_v0_3;
 import org.a2aproject.sdk.compat03.spec.Message_v0_3;
-import org.a2aproject.sdk.compat03.spec.Part_v0_3;
 import org.a2aproject.sdk.compat03.spec.Part_v0_3.Kind;
+import org.a2aproject.sdk.compat03.spec.Part_v0_3;
 import org.a2aproject.sdk.compat03.spec.PushNotificationAuthenticationInfo_v0_3;
 import org.a2aproject.sdk.compat03.spec.PushNotificationConfig_v0_3;
 import org.a2aproject.sdk.compat03.spec.StreamingEventKind_v0_3;
@@ -91,6 +94,7 @@ import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockserver.integration.ClientAndServer;
 import org.mockserver.matchers.MatchType;
+import org.mockserver.model.HttpRequest;
 import org.mockserver.model.JsonBody;
 
 public class RestTransport_v0_3_Test {
@@ -139,6 +143,21 @@ public class RestTransport_v0_3_Test {
                                 .build()))
                 .protocolVersion("0.3.0")
                 .build();
+
+    @ParameterizedTest
+    @ValueSource(strings = {"../../other", "id?other", "id/other", ".."})
+    void rejectsUnsafeTaskIdsBeforeCredentialLookup(String id) {
+        AtomicInteger lookups = new AtomicInteger();
+        AuthInterceptor_v0_3 auth = new AuthInterceptor_v0_3((destination, scheme, context) -> {
+            lookups.incrementAndGet();
+            return "secret";
+        });
+        RestTransport_v0_3 transport = new RestTransport_v0_3(null, CARD, "http://localhost:4001", List.of(auth));
+        assertThrows(InvalidParamsError_v0_3.class, () -> transport.getTask(new TaskQueryParams_v0_3(id), null));
+        assertThrows(InvalidParamsError_v0_3.class, () -> transport.getTaskPushNotificationConfiguration(
+                new GetTaskPushNotificationConfigParams_v0_3("task", "../bad"), null));
+        assertEquals(0, lookups.get());
+    }
 
     @BeforeEach
     public void setUp() throws IOException {
@@ -385,6 +404,41 @@ public class RestTransport_v0_3_Test {
         RestTransport_v0_3 client = new RestTransport_v0_3(null, null, CARD.url(), List.of(interceptor));
         assertEquals("GeoSpatial Route Planner Agent Extended", client.getAgentCard(null).name());
         assertEquals(1, calls.get());
+    }
+
+    @Test
+    public void credentialsAreBoundToTheSelectedEndpoint() throws Exception {
+        String agentA = "http://localhost:4001/agent-a/";
+        String agentB = "http://localhost:4001/agent-b";
+        String body = """
+                {"id":"task-1","contextId":"context-1","status":{"state":"TASK_STATE_COMPLETED"}}
+                """;
+        server.when(request().withMethod("GET"))
+                .respond(response().withStatusCode(200).withBody(body));
+        AgentCard_v0_3 card = new AgentCard_v0_3.Builder()
+                .name("agent").description("agent").url(agentA).version("1")
+                .capabilities(new AgentCapabilities_v0_3.Builder().build())
+                .defaultInputModes(List.of("text")).defaultOutputModes(List.of("text")).skills(List.of())
+                .security(List.of(Map.of("bearer", List.of())))
+                .securitySchemes(Map.of("bearer", new HTTPAuthSecurityScheme_v0_3(null, "bearer", "Bearer")))
+                .build();
+        InMemoryContextCredentialService_v0_3 credentials = new InMemoryContextCredentialService_v0_3();
+        credentials.setCredential(HttpEndpoint.normalizeRest(agentA), "session", "bearer", "token-a");
+        AuthInterceptor_v0_3 auth = new AuthInterceptor_v0_3(credentials);
+        ClientCallContext_v0_3 context = new ClientCallContext_v0_3(Map.of("sessionId", "session"), Map.of());
+        TaskQueryParams_v0_3 params = new TaskQueryParams_v0_3("task-1", 0);
+
+        new RestTransport_v0_3(null, card, agentA, List.of(auth)).getTask(params, context);
+        new RestTransport_v0_3(null, card, "http://localhost:4001/agent-a", List.of(auth)).getTask(params, context);
+        new RestTransport_v0_3(null, card, agentB, List.of(auth)).getTask(params, context);
+
+        HttpRequest[] agentARequests = server.retrieveRecordedRequests(request().withPath("/agent-a/v1/tasks/task-1"));
+        assertEquals(2, agentARequests.length);
+        for (HttpRequest agentARequest : agentARequests) {
+            assertEquals("Bearer token-a", agentARequest.getFirstHeader("Authorization"));
+        }
+        assertTrue(server.retrieveRecordedRequests(request().withPath("/agent-b/v1/tasks/task-1"))[0]
+                .getHeader("Authorization").isEmpty());
     }
 
     /**

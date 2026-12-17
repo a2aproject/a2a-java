@@ -1,6 +1,7 @@
 package org.a2aproject.sdk.client.transport.spi;
 
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -9,16 +10,20 @@ import java.util.logging.Logger;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
+import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallInterceptor;
 import org.a2aproject.sdk.client.transport.spi.interceptors.PayloadAndHeaders;
+import org.a2aproject.sdk.client.transport.spi.interceptors.auth.AuthInterceptor;
 import org.a2aproject.sdk.common.A2AHeaders;
 import org.a2aproject.sdk.spec.A2AClientException;
 import org.a2aproject.sdk.util.Assert;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Decides whether a non-streaming POST request may follow a redirect.
  * <p>
- * Following a redirect is permitted only when the transport is configured to follow redirects and every
- * request header, after interceptors have run, is in an allowlist: the {@link #DEFAULT_ALLOWED_HEADERS}
+ * Following a redirect is permitted only when the transport is configured to follow redirects, it has no
+ * SDK authentication interceptor, and every request header, after interceptors have run, is in
+ * an allowlist: the {@link #DEFAULT_ALLOWED_HEADERS}
  * (the A2A headers {@code A2A-Version}, {@code A2A-Extensions}, {@code X-Request-Id}, the standard
  * content negotiation headers {@code Accept}, {@code Accept-Encoding}, {@code Accept-Language},
  * {@code Content-Type}, {@code Cache-Control}, {@code User-Agent} and the W3C trace context headers
@@ -29,8 +34,9 @@ import org.a2aproject.sdk.util.Assert;
  * redirect or a trusted redirect origin would otherwise replay those headers to a target the caller did not
  * choose.
  * <p>
- * Each instance belongs to one transport. It logs a warning the first time it suppresses a redirect and
- * later suppressions at {@link Level#FINE}.
+ * Each instance belongs to one transport. It warns when SDK-managed authentication disables redirects.
+ * When request headers block redirects, it warns on the first request and logs later requests at
+ * {@link Level#FINE}.
  */
 public final class PostRedirectPolicy {
     private static final Logger LOGGER = Logger.getLogger(PostRedirectPolicy.class.getName());
@@ -55,8 +61,11 @@ public final class PostRedirectPolicy {
     private static final Pattern NON_TOKEN_CHARS = Pattern.compile("[^A-Za-z0-9!#$%&'*+.^_`|~-]");
 
     private final boolean followRedirectsRequested;
+    private final boolean managedAuthentication;
     private final Set<String> allowedHeaders;
+    private final Set<String> allowedCredentialHeaders;
     private final AtomicBoolean warned = new AtomicBoolean();
+    private final AtomicBoolean warnedAboutAllowedCredentials = new AtomicBoolean();
 
     /**
      * Creates the policy of one transport with the {@link #DEFAULT_ALLOWED_HEADERS}.
@@ -72,7 +81,8 @@ public final class PostRedirectPolicy {
      * <p>
      * Additional headers are sent again on the redirected request: never add a header carrying
      * credentials unless every possible redirect target may receive them. Allowing
-     * {@code Authorization}, {@code Proxy-Authorization} or {@code Cookie} logs a warning.
+     * {@code Authorization}, {@code Proxy-Authorization} or {@code Cookie} logs a warning
+     * the first time the policy permits a request to follow a redirect.
      *
      * @param followRedirectsRequested whether the transport is configured to follow POST redirects
      * @param additionalAllowedHeaders header names, matched ignoring case, allowed in addition to the
@@ -80,6 +90,7 @@ public final class PostRedirectPolicy {
      */
     public PostRedirectPolicy(boolean followRedirectsRequested, Set<String> additionalAllowedHeaders) {
         this.followRedirectsRequested = followRedirectsRequested;
+        this.managedAuthentication = false;
         Set<String> allowed = new HashSet<>(DEFAULT_ALLOWED_HEADERS);
         Set<String> credentials = new HashSet<>();
         for (String header : Assert.checkNotNullParam("additionalAllowedHeaders", additionalAllowedHeaders)) {
@@ -90,26 +101,50 @@ public final class PostRedirectPolicy {
             }
         }
         this.allowedHeaders = Set.copyOf(allowed);
-        if (followRedirectsRequested && !credentials.isEmpty()) {
-            LOGGER.warning(() -> "Credential headers allowed on POST redirects: " + describe(credentials));
+        this.allowedCredentialHeaders = Set.copyOf(credentials);
+    }
+
+    private PostRedirectPolicy(PostRedirectPolicy policy) {
+        this.followRedirectsRequested = policy.followRedirectsRequested;
+        this.allowedHeaders = policy.allowedHeaders;
+        this.allowedCredentialHeaders = policy.allowedCredentialHeaders;
+        this.managedAuthentication = true;
+    }
+
+    /**
+     * Binds the redirect policy to a transport's fixed list of request interceptors.
+     * Logs a warning when recipient-bound credentials disable requested redirects.
+     *
+     * @param interceptors the transport's request interceptors
+     * @return the policy to use for requests from the transport
+     */
+    public PostRedirectPolicy withInterceptors(@Nullable List<ClientCallInterceptor> interceptors) {
+        if (followRedirectsRequested && !managedAuthentication && interceptors != null
+                && interceptors.stream().anyMatch(AuthInterceptor.class::isInstance)) {
+            LOGGER.warning("Requested POST redirects disabled by SDK-managed authentication");
+            return new PostRedirectPolicy(this);
         }
+        return this;
     }
 
     /**
      * Tests whether a non-streaming request may follow a redirect.
      * <p>
-     * When a redirect requested by the configuration is suppressed, the names of the blocking headers
+     * When request headers suppress a redirect requested by the configuration, their names
      * (never their values) are logged: as a warning the first time, then at {@link Level#FINE}.
      *
      * @param payloadAndHeaders request after interceptors have run
      * @return whether following a redirect is permitted
      */
     public boolean allows(PayloadAndHeaders payloadAndHeaders) {
-        if (!followRedirectsRequested) {
+        if (!followRedirectsRequested || managedAuthentication) {
             return false;
         }
         Set<String> blocking = blockingHeaders(payloadAndHeaders);
         if (blocking.isEmpty()) {
+            if (!allowedCredentialHeaders.isEmpty() && warnedAboutAllowedCredentials.compareAndSet(false, true)) {
+                LOGGER.warning(() -> "Credential headers allowed on POST redirects: " + describe(allowedCredentialHeaders));
+            }
             return true;
         }
         Level level = warned.compareAndSet(false, true) ? Level.WARNING : Level.FINE;

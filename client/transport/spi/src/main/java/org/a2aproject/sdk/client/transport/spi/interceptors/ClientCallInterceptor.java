@@ -1,7 +1,6 @@
 package org.a2aproject.sdk.client.transport.spi.interceptors;
 
 import java.util.Map;
-
 import org.a2aproject.sdk.spec.AgentCard;
 import org.jspecify.annotations.Nullable;
 
@@ -30,4 +29,14 @@ public abstract class ClientCallInterceptor {
      */
     public abstract PayloadAndHeaders intercept(String methodName, Object payload, Map<String, String> headers,
             @Nullable AgentCard agentCard, @Nullable ClientCallContext clientCallContext, @Nullable String tenant);
+
+    /**
+     * Intercepts a request with its transport-selected credential destination. For gRPC this is
+     * the trusted recipient of an SDK-managed binding, or the channel authority without one.
+     */
+    public PayloadAndHeaders intercept(@Nullable String destination, String methodName, Object payload,
+            Map<String, String> headers, @Nullable AgentCard agentCard, @Nullable ClientCallContext context,
+            @Nullable String tenant) {
+        return intercept(methodName, payload, headers, agentCard, context, tenant);
+    }
 }

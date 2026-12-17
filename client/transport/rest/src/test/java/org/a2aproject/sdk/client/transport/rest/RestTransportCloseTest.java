@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.BufferedReader;
@@ -18,6 +19,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -30,18 +32,27 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import org.a2aproject.sdk.client.http.A2AHttpClientFactory.ClientSelection;
+import org.a2aproject.sdk.client.http.HttpTargetBinding;
 import org.a2aproject.sdk.client.http.JdkA2AHttpClient;
 import org.a2aproject.sdk.client.http.PendingSseHttpClient;
 import org.a2aproject.sdk.client.http.PendingSseHttpClient.CountingFuture;
+import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallContext;
+import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallInterceptor;
+import org.a2aproject.sdk.client.transport.spi.interceptors.PayloadAndHeaders;
+import org.a2aproject.sdk.client.transport.spi.interceptors.auth.AuthInterceptor;
+import org.a2aproject.sdk.client.transport.spi.interceptors.auth.InMemoryContextCredentialService;
 import org.a2aproject.sdk.spec.AgentCapabilities;
 import org.a2aproject.sdk.spec.AgentCard;
 import org.a2aproject.sdk.spec.AgentInterface;
+import org.a2aproject.sdk.spec.HTTPAuthSecurityScheme;
 import org.a2aproject.sdk.spec.Message;
 import org.a2aproject.sdk.spec.MessageSendParams;
+import org.a2aproject.sdk.spec.SecurityRequirement;
 import org.a2aproject.sdk.spec.StreamingEventKind;
 import org.a2aproject.sdk.spec.TaskIdParams;
 import org.a2aproject.sdk.spec.TextPart;
 import org.a2aproject.sdk.spec.TransportProtocol;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -84,6 +95,37 @@ class RestTransportCloseTest {
             assertEquals(0, shared.closeCount());
         }
         assertEquals(0, shared.closeCount());
+    }
+
+    @Test
+    void permitsApprovedHostAndRejectsHostChangedByLaterInterceptor() throws Exception {
+        PendingSseHttpClient http = new PendingSseHttpClient();
+        HttpTargetBinding binding = HttpTargetBinding.forRest(INTERFACE.url(), "agent.example:4001");
+        InMemoryContextCredentialService credentials = new InMemoryContextCredentialService();
+        credentials.setCredential(binding.credentialDestination(), "session", "bearer", "bound-token");
+        AuthInterceptor auth = AuthInterceptor.withHttpBinding(credentials, binding);
+        AgentCard card = AgentCard.builder(CARD)
+                .securitySchemes(Map.of("bearer", new HTTPAuthSecurityScheme(null, "bearer", "Bearer")))
+                .securityRequirements(List.of(SecurityRequirement.builder().scheme("bearer", List.of()).build())).build();
+        ClientCallContext context = new ClientCallContext(Map.of("sessionId", "session"), Map.of("Host", "agent.example:4001"));
+        try (RestTransport approved = new RestTransport(http, card, INTERFACE, List.of(auth))) {
+            approved.subscribeToTask(new TaskIdParams("task-1234"), event -> {}, error -> {}, context);
+            assertEquals("agent.example:4001", http.requests().get(0).headers().get("Host"));
+            assertEquals("Bearer bound-token", http.requests().get(0).headers().get("Authorization"));
+        }
+        ClientCallInterceptor changesHost = new ClientCallInterceptor() {
+            @Override
+            public PayloadAndHeaders intercept(String method, Object payload, Map<String, String> headers,
+                    @Nullable AgentCard card, @Nullable ClientCallContext context, @Nullable String tenant) {
+                headers.put("Host", "different.example:4001");
+                return new PayloadAndHeaders(payload, headers);
+            }
+        };
+        try (RestTransport rejected = new RestTransport(http, card, INTERFACE, List.of(auth, changesHost))) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> rejected.subscribeToTask(new TaskIdParams("task-1234"), event -> {}, error -> {}, context));
+            assertEquals(1, http.requests().size());
+        }
     }
 
     @Test

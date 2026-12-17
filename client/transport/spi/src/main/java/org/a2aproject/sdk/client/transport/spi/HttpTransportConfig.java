@@ -34,8 +34,9 @@ public abstract class HttpTransportConfig<T extends ClientTransport> extends Cli
     /**
      * Whether POST requests issued by this transport may follow a redirect.
      * <p>
-     * Even when enabled, a request only follows a redirect when each of its headers, after interceptors
-     * have run, is one of the {@link PostRedirectPolicy#DEFAULT_ALLOWED_HEADERS} or of the
+     * Even when enabled, a request only follows a redirect when the transport has no SDK authentication
+     * interceptor and each of its headers, after interceptors have run, is one of the
+     * {@link PostRedirectPolicy#DEFAULT_ALLOWED_HEADERS} or of the
      * {@linkplain #getRedirectAllowedHeaders() additional allowed headers}.
      *
      * @return {@code true} when redirect following is enabled

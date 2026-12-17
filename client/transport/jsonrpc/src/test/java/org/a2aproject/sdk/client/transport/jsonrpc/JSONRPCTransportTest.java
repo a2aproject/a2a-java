@@ -33,6 +33,9 @@ import static org.junit.jupiter.api.Assertions.fail;
 import static org.mockserver.model.HttpRequest.request;
 import static org.mockserver.model.HttpResponse.response;
 
+import com.google.gson.Gson;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -43,12 +46,15 @@ import java.util.logging.Handler;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
-
-import com.google.gson.Gson;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
+import org.a2aproject.sdk.client.http.HttpEndpoint;
 import org.a2aproject.sdk.client.transport.spi.PostRedirectPolicy;
 import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallContext;
+import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallInterceptor;
+import org.a2aproject.sdk.client.transport.spi.interceptors.ClientRoutingInterceptor;
+import org.a2aproject.sdk.client.transport.spi.interceptors.PayloadAndHeaders;
+import org.a2aproject.sdk.client.transport.spi.interceptors.auth.AuthInterceptor;
+import org.a2aproject.sdk.client.transport.spi.interceptors.auth.InMemoryContextCredentialService;
+import org.a2aproject.sdk.grpc.ListTasksRequest;
 import org.a2aproject.sdk.jsonrpc.common.wrappers.ListTasksResult;
 import org.a2aproject.sdk.spec.A2AClientException;
 import org.a2aproject.sdk.spec.A2AClientHTTPError;
@@ -68,6 +74,7 @@ import org.a2aproject.sdk.spec.FileWithBytes;
 import org.a2aproject.sdk.spec.FileWithUri;
 import org.a2aproject.sdk.spec.GetExtendedAgentCardParams;
 import org.a2aproject.sdk.spec.GetTaskPushNotificationConfigParams;
+import org.a2aproject.sdk.spec.HTTPAuthSecurityScheme;
 import org.a2aproject.sdk.spec.ListTasksParams;
 import org.a2aproject.sdk.spec.Message;
 import org.a2aproject.sdk.spec.MessageSendConfiguration;
@@ -88,6 +95,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockserver.integration.ClientAndServer;
 import org.mockserver.matchers.MatchType;
+import org.mockserver.model.HttpRequest;
 import org.mockserver.model.JsonBody;
 
 public class JSONRPCTransportTest {
@@ -180,6 +188,196 @@ public class JSONRPCTransportTest {
         }
         assertEquals(1, server.retrieveRecordedRequests(request().withPath("/agent-b")).length);
     }
+    @Test
+    public void credentialsAreScopedToTheActualEndpoint() throws Exception {
+        String agentA = "HTTP://LOCALHOST:4001/agent-a";
+        String agentB = "http://localhost:4001/agent-b";
+        String body = """
+                {"jsonrpc":"2.0","id":"request","result":{"tasks":[],"totalSize":0,"pageSize":0}}
+                """;
+        server.when(request().withMethod("POST"))
+                .respond((org.mockserver.mock.action.ExpectationResponseCallback) req ->
+                        response().withStatusCode(200).withBody(ResponseFixture.echoId(body, req)));
+        InMemoryContextCredentialService credentials = new InMemoryContextCredentialService();
+        credentials.setCredential(HttpEndpoint.normalize(agentA), "session", "bearer", "token-a");
+        AuthInterceptor auth = new AuthInterceptor(credentials);
+        AgentCard card = AgentCard.builder()
+                .name("agent").description("agent").version("1")
+                .supportedInterfaces(List.of(new AgentInterface("JSONRPC", agentA)))
+                .capabilities(AgentCapabilities.builder().build())
+                .defaultInputModes(List.of("text")).defaultOutputModes(List.of("text")).skills(List.of())
+                .securityRequirements(List.of(SecurityRequirement.builder().scheme("bearer", List.of()).build()))
+                .securitySchemes(Map.of("bearer", new HTTPAuthSecurityScheme(null, "bearer", "Bearer")))
+                .build();
+        ClientCallContext context = new ClientCallContext(Map.of("sessionId", "session"), Map.of());
+
+        new JSONRPCTransport(null, card, new AgentInterface("JSONRPC", agentA), List.of(auth))
+                .listTasks(new ListTasksParams(), context);
+        new JSONRPCTransport(null, card, new AgentInterface("JSONRPC", agentB), List.of(auth))
+                .listTasks(new ListTasksParams(), context);
+
+        assertEquals("Bearer token-a", server.retrieveRecordedRequests(request().withPath("/agent-a"))[0]
+                .getFirstHeader("Authorization"));
+        assertTrue(server.retrieveRecordedRequests(request().withPath("/agent-b"))[0]
+                .getHeader("Authorization").isEmpty());
+    }
+
+    @Test
+    void doesNotSendCredentialsToAnotherOriginInTheSameSession() throws Exception {
+        ClientAndServer otherOrigin = ClientAndServer.startClientAndServer(0);
+        try {
+            AgentInterface agentA = new AgentInterface("JSONRPC", "http://localhost:" + server.getPort() + "/rpc");
+            AgentInterface agentB = new AgentInterface("JSONRPC", "http://localhost:" + otherOrigin.getPort() + "/rpc");
+            String body = """
+                    {"jsonrpc":"2.0","id":"request","result":{"tasks":[],"totalSize":0,"pageSize":0}}
+                    """;
+            HttpRequest rpcRequest = request().withMethod("POST").withPath("/rpc");
+            for (ClientAndServer origin : List.of(server, otherOrigin)) {
+                origin.when(rpcRequest).respond((org.mockserver.mock.action.ExpectationResponseCallback) req ->
+                        response().withStatusCode(200).withBody(ResponseFixture.echoId(body, req)));
+            }
+            String scheme = "bearerAuth";
+            AgentCard cardA = AgentCard.builder().name("agent-a").description("test agent").version("1")
+                    .supportedInterfaces(List.of(agentA)).capabilities(AgentCapabilities.builder().build())
+                    .defaultInputModes(List.of("text")).defaultOutputModes(List.of("text")).skills(List.of())
+                    .securityRequirements(List.of(SecurityRequirement.builder().scheme(scheme, List.of()).build()))
+                    .securitySchemes(Map.of(scheme, new HTTPAuthSecurityScheme(null, "bearer", null)))
+                    .build();
+            AgentCard cardB = AgentCard.builder(cardA).name("agent-b").supportedInterfaces(List.of(agentB)).build();
+            InMemoryContextCredentialService credentials = new InMemoryContextCredentialService();
+            credentials.setCredential(HttpEndpoint.normalizeJsonRpc(agentA.url()), "shared-session", scheme, "token-a");
+            AuthInterceptor auth = new AuthInterceptor(credentials);
+            try (JSONRPCTransport clientA = new JSONRPCTransport(null, cardA, agentA, List.of(auth));
+                    JSONRPCTransport clientB = new JSONRPCTransport(null, cardB, agentB, List.of(auth))) {
+                clientA.listTasks(new ListTasksParams(), new ClientCallContext(Map.of("sessionId", "shared-session"), Map.of()));
+                clientB.listTasks(new ListTasksParams(), new ClientCallContext(Map.of("sessionId", "shared-session"), Map.of()));
+            }
+
+            HttpRequest[] requestsA = server.retrieveRecordedRequests(rpcRequest);
+            HttpRequest[] requestsB = otherOrigin.retrieveRecordedRequests(rpcRequest);
+            assertEquals(1, requestsA.length);
+            assertEquals(1, requestsB.length);
+            assertEquals("Bearer token-a", requestsA[0].getFirstHeader("Authorization"));
+            assertTrue(requestsB[0].getHeader("Authorization").isEmpty());
+        } finally {
+            otherOrigin.stop();
+        }
+    }
+
+    @Test
+    public void credentialsAreIsolatedByTenantAtTheSameEndpoint() throws Exception {
+        String endpoint = "http://localhost:4001";
+        String body = "{\"jsonrpc\":\"2.0\",\"id\":\"request\",\"result\":{\"tasks\":[],\"totalSize\":0,\"pageSize\":0}}";
+        server.when(request().withMethod("POST"))
+                .respond((org.mockserver.mock.action.ExpectationResponseCallback) req ->
+                        response().withStatusCode(200).withBody(ResponseFixture.echoId(body, req)));
+        InMemoryContextCredentialService credentials = new InMemoryContextCredentialService();
+        credentials.setTenantCredential(endpoint, "tenant-a", "session", "bearer", "token-a");
+        credentials.setTenantCredential(endpoint, "tenant-b", "session", "bearer", "token-b");
+        credentials.setCredential(endpoint, "session", "bearer", "unscoped-token");
+        AgentCard card = AgentCard.builder().name("agent").description("agent").version("1")
+                .supportedInterfaces(List.of(new AgentInterface("JSONRPC", endpoint)))
+                .capabilities(AgentCapabilities.builder().build()).defaultInputModes(List.of("text"))
+                .defaultOutputModes(List.of("text")).skills(List.of())
+                .securityRequirements(List.of(SecurityRequirement.builder().scheme("bearer", List.of()).build()))
+                .securitySchemes(Map.of("bearer", new HTTPAuthSecurityScheme(null, "bearer", "Bearer"))).build();
+        ClientCallContext context = new ClientCallContext(Map.of("sessionId", "session"), Map.of());
+        JSONRPCTransport transport = new JSONRPCTransport(null, card, new AgentInterface("JSONRPC", endpoint, "tenant-a",
+                AgentInterface.CURRENT_PROTOCOL_VERSION), List.of(new AuthInterceptor(credentials)));
+        transport.listTasks(new ListTasksParams(), context);
+        transport.listTasks(ListTasksParams.builder().tenant("tenant-b").build(), context);
+        transport.listTasks(ListTasksParams.builder().tenant("tenant-c").build(), context);
+        ClientRoutingInterceptor router = new ClientRoutingInterceptor() {
+            @Override
+            public String routeTenant(String destination, String method, String tenant, AgentCard agentCard,
+                    ClientCallContext callContext) {
+                assertEquals(endpoint, destination);
+                assertEquals("tenant-a", tenant);
+                return "/tenant-b/";
+            }
+        };
+        JSONRPCTransport routed = new JSONRPCTransport(null, card, new AgentInterface("JSONRPC", endpoint, "tenant-a"),
+                List.of(new AuthInterceptor(credentials), router));
+        routed.listTasks(new ListTasksParams(), context);
+
+        HttpRequest[] calls = server.retrieveRecordedRequests(request().withMethod("POST"));
+        assertEquals("Bearer token-b", calls[3].getFirstHeader("Authorization"));
+        assertEquals("tenant-b", JsonParser.parseString(calls[3].getBodyAsString()).getAsJsonObject()
+                .getAsJsonObject("params").get("tenant").getAsString());
+        assertEquals("Bearer token-a", calls[0].getFirstHeader("Authorization"));
+        assertEquals("Bearer token-b", calls[1].getFirstHeader("Authorization"));
+        assertTrue(calls[2].getHeader("Authorization").isEmpty());
+        assertEquals("tenant-a", JsonParser.parseString(calls[0].getBodyAsString()).getAsJsonObject()
+                .getAsJsonObject("params").get("tenant").getAsString());
+        assertEquals("tenant-b", JsonParser.parseString(calls[1].getBodyAsString()).getAsJsonObject()
+                .getAsJsonObject("params").get("tenant").getAsString());
+    }
+
+    @Test
+    public void rejectsTenantChangesAfterAuthentication() {
+        AuthInterceptor auth = new AuthInterceptor((destination, scheme, context) -> "token");
+        ClientCallInterceptor reroute = new ClientCallInterceptor() {
+            @Override
+            public PayloadAndHeaders intercept(
+                    String method, Object payload, Map<String, String> headers, AgentCard card, ClientCallContext context, String tenant) {
+                ListTasksRequest request = ((ListTasksRequest.Builder) payload).build();
+                return new PayloadAndHeaders(
+                        request.toBuilder().setTenant("tenant-b").build(), headers);
+            }
+        };
+        JSONRPCTransport transport = new JSONRPCTransport(null, null, new AgentInterface("JSONRPC", "http://localhost:4001"),
+                List.of(auth, reroute));
+        assertThrows(IllegalArgumentException.class,
+                () -> transport.listTasks(ListTasksParams.builder().tenant("tenant-a").build(), null));
+        assertEquals(0, server.retrieveRecordedRequests(request().withMethod("POST")).length);
+    }
+
+    @Test
+    public void rejectsClearingDefaultTenantAfterAuthentication() {
+        AuthInterceptor auth = new AuthInterceptor((destination, scheme, context) -> "token");
+        ClientCallInterceptor reroute = new ClientCallInterceptor() {
+            @Override
+            public PayloadAndHeaders intercept(
+                    String method, Object payload, Map<String, String> headers, AgentCard card, ClientCallContext context, String tenant) {
+                ListTasksRequest request = ((ListTasksRequest.Builder) payload).build();
+                return new PayloadAndHeaders(
+                        request.toBuilder().clearTenant().build(), headers);
+            }
+        };
+        JSONRPCTransport transport = new JSONRPCTransport(null, null,
+                new AgentInterface("JSONRPC", "http://localhost:4001", "tenant-a"), List.of(auth, reroute));
+        assertThrows(IllegalArgumentException.class, () -> transport.listTasks(new ListTasksParams(), null));
+        assertEquals(0, server.retrieveRecordedRequests(request().withMethod("POST")).length);
+    }
+
+    @Test
+    public void configuredAuthenticationDisablesRedirects() {
+        server.when(request().withMethod("POST").withPath("/agent-a"))
+                .respond(response().withStatusCode(307).withHeader("Location", "http://localhost:4001/agent-b"));
+        AuthInterceptor auth = new AuthInterceptor((destination, scheme, context) -> null);
+        JSONRPCTransport transport = new JSONRPCTransport(null, null,
+                new AgentInterface("JSONRPC", "http://localhost:4001/agent-a"), List.of(auth), true);
+
+        assertThrows(A2AClientException.class, () -> transport.listTasks(new ListTasksParams(), null));
+        assertEquals(0, server.retrieveRecordedRequests(request().withPath("/agent-b")).length);
+    }
+
+    @Test
+    public void requestHeadersDisableCrossOriginRedirects() {
+        ClientAndServer target = new ClientAndServer(4002);
+        try {
+            server.when(request().withMethod("POST").withPath("/agent-a"))
+                    .respond(response().withStatusCode(307).withHeader("Location", "http://localhost:4002/agent-b"));
+            JSONRPCTransport transport = new JSONRPCTransport(null, null,
+                    new AgentInterface("JSONRPC", "http://localhost:4001/agent-a"), null, true);
+            ClientCallContext context = new ClientCallContext(Map.of(), Map.of("Authorization", "Bearer token-a"));
+
+            assertThrows(A2AClientException.class, () -> transport.listTasks(new ListTasksParams(), context));
+            assertEquals(0, target.retrieveRecordedRequests(request().withPath("/agent-b")).length);
+        } finally {
+            target.stop();
+        }
+    }
 
     @Test
     public void requestHeadersDisableSameOriginRedirects() throws Exception {
@@ -228,6 +426,37 @@ public class JSONRPCTransportTest {
         } finally {
             logger.removeHandler(handler);
             logger.setLevel(previousLevel);
+        }
+    }
+
+    @Test
+    public void authenticatedRedirectDoesNotUseProvisionedTarget() {
+        ClientAndServer target = new ClientAndServer(4002);
+        try {
+            String agentA = "http://localhost:4001/agent-a";
+            String agentB = "http://localhost:4002/agent-b";
+            server.when(request().withMethod("POST").withPath("/agent-a"))
+                    .respond(response().withStatusCode(307).withHeader("Location", agentB));
+            AgentCard card = AgentCard.builder().name("agent").description("agent").version("1")
+                    .supportedInterfaces(List.of(new AgentInterface("JSONRPC", agentA)))
+                    .capabilities(AgentCapabilities.builder().build())
+                    .defaultInputModes(List.of("text")).defaultOutputModes(List.of("text")).skills(List.of())
+                    .securityRequirements(List.of(SecurityRequirement.builder().scheme("bearer", List.of()).build()))
+                    .securitySchemes(Map.of("bearer", new HTTPAuthSecurityScheme(null, "bearer", "Bearer")))
+                    .build();
+            InMemoryContextCredentialService credentials = new InMemoryContextCredentialService();
+            credentials.setCredential(agentA, "session", "bearer", "token-a");
+            credentials.setCredential(agentB, "session", "bearer", "token-b");
+            JSONRPCTransport transport = new JSONRPCTransport(null, card, new AgentInterface("JSONRPC", agentA),
+                    List.of(new AuthInterceptor(credentials)), true);
+            ClientCallContext context = new ClientCallContext(Map.of("sessionId", "session"), Map.of());
+
+            assertThrows(A2AClientException.class, () -> transport.listTasks(new ListTasksParams(), context));
+            assertEquals("Bearer token-a", server.retrieveRecordedRequests(request().withPath("/agent-a"))[0]
+                    .getFirstHeader("Authorization"));
+            assertEquals(0, target.retrieveRecordedRequests(request().withPath("/agent-b")).length);
+        } finally {
+            target.stop();
         }
     }
 
