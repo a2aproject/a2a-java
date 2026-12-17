@@ -10,9 +10,11 @@ import jakarta.inject.Inject;
 import org.a2aproject.sdk.client.ClientBuilder;
 import org.a2aproject.sdk.client.transport.grpc.GrpcTransport;
 import org.a2aproject.sdk.client.transport.grpc.GrpcTransportConfigBuilder;
+import org.a2aproject.sdk.client.transport.grpc.binding.GrpcTargetBinding;
 import org.a2aproject.sdk.client.transport.spi.interceptors.auth.AuthInterceptor;
 import org.a2aproject.sdk.server.PublicAgentCard;
 import org.a2aproject.sdk.server.apps.common.AbstractA2AServerWithAuthTest;
+import org.a2aproject.sdk.server.util.GrpcTestEndpoint;
 import org.a2aproject.sdk.spec.AgentCard;
 import org.a2aproject.sdk.spec.TransportProtocol;
 import org.junit.jupiter.api.AfterAll;
@@ -31,7 +33,7 @@ public class MultiVersionGrpcWithAuthTest extends AbstractA2AServerWithAuthTest 
     private static ManagedChannel unauthenticatedChannel;
 
     public MultiVersionGrpcWithAuthTest() {
-        super(8081);
+        super(GrpcTestEndpoint.PORT);
     }
 
     @Override
@@ -41,23 +43,27 @@ public class MultiVersionGrpcWithAuthTest extends AbstractA2AServerWithAuthTest 
 
     @Override
     protected String getTransportUrl() {
-        return "localhost:8081";
+        return GrpcTestEndpoint.AUTHORITY;
     }
 
     @Override
     protected void configureTransportWithAuth(ClientBuilder builder) {
         AuthInterceptor authInterceptor = new AuthInterceptor(
-                (schemeName, context) -> BASIC_AUTH_SCHEME_NAME.equals(schemeName) ? getEncodedCredentials() : null
+                (destination, schemeName, context) -> getTransportUrl().equals(destination) && BASIC_AUTH_SCHEME_NAME.equals(schemeName) ? getEncodedCredentials() : null
         );
 
         builder.withTransport(GrpcTransport.class, new GrpcTransportConfigBuilder()
-                .channelFactory(target -> {
+                .channelBindingFactory(target -> {
+                    if (!getTransportUrl().equals(target.url())) {
+                        throw new IllegalArgumentException("Unknown target");
+                    }
                     authenticatedChannel = ManagedChannelBuilder
-                            .forTarget(target)
+                            .forTarget(getTransportUrl())
                             .usePlaintext()
                             .build();
-                    return authenticatedChannel;
+                    return new GrpcTargetBinding(authenticatedChannel, getTransportUrl(), authenticatedChannel.authority());
                 })
+                .allowInsecureAuthentication(true)
                 .addInterceptor(authInterceptor));
     }
 

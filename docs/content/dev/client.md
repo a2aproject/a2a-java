@@ -172,8 +172,9 @@ return new PayloadAndHeaders(payload, updatedHeaders);
 
 For REST extended-agent-card calls, interceptors previously received a null
 payload. They now receive a `GetExtendedAgentCardRequest.Builder` containing
-the selected tenant, or an empty tenant string for an unscoped request. The
-REST URL uses the tenant selected during the routing phase.
+the selected tenant, or an empty tenant string for an unscoped request. Use
+`ClientRoutingInterceptor.routeTenant()` to choose the tenant before the REST URL
+and credential lookup are determined.
 
 ### JSON-RPC with a Custom HTTP Client
 
@@ -194,6 +195,35 @@ With `followRedirects(true)`, a non-streaming POST carrying any header other tha
 standard content negotiation headers such as `Accept` or `User-Agent`, or a W3C trace context header
 still does not follow redirects. See
 [HTTP Redirect Handling](security#http-redirect-handling).
+
+### REST stream and HTTP client lifecycle
+
+Closing a REST transport cancels its active SSE streams. Interrupted streams deliver a
+`CancellationException` to the terminal callback. A stream that already completed normally
+keeps its successful outcome. REST and JSON-RPC close the clients they own when those clients
+implement `AutoCloseable`. The application or container manages injected and shared clients.
+Configuration builders defer default HTTP client selection until the transport has validated
+the endpoint. `getHttpClient()` returns the injected client, or `null` when the transport
+selects a default client.
+
+### Interceptor changes on the wire
+
+REST serializes explicit query defaults such as `historyLength=0` on Get Task and
+`includeArtifacts=false` on List Tasks. An interceptor can clear fields with protobuf
+presence to omit them. For List Tasks, REST also omits empty `contextId` and `pageToken`
+values and an unspecified `status`. Those protobuf fields have implicit defaults.
+
+For v0.3 REST, the List Push Notification Configurations request provides the parent as
+<code>tasks/&#123;id&#125;</code>. The transport appends `/pushNotificationConfigs` and sends an unpaginated list request.
+Get and Delete Push Notification Configuration interceptors both receive the resource name
+<code>tasks/&#123;id&#125;/pushNotificationConfigs/&#123;configId&#125;</code>.
+These protobuf resource names contain the original IDs. Supply raw IDs when replacing
+`name` or `parent` in an interceptor. The transport percent-encodes each ID when
+constructing the HTTP path. For push configuration creation, the effective `parent`
+sets the task in both the URL and the nested configuration name. An explicit
+`configId` takes precedence over the ID in the nested name.
+
+Both gRPC versions honor interceptor replacements that have the expected protobuf request type.
 
 ### Setting a Custom `Host` Header
 
@@ -223,6 +253,10 @@ try (VertxA2AHttpClient httpClient = new VertxA2AHttpClient()) {
 }
 ```
 
+When the SDK manages credentials, the final `Host` must match the authority approved for the
+endpoint. To use a different virtual host, configure an explicit `HttpTargetBinding` and add
+`Host` to the request. See [HTTP credential destinations](security.md#credential-destinations-for-http-transports).
+
 ### REST with a Custom HTTP Client
 
 ```java
@@ -235,6 +269,10 @@ Client client = Client
 ```
 
 ### gRPC
+
+For authenticated calls, configure trusted channel bindings and destination-aware credentials as
+described in the [security guide](security#credential-destinations-for-grpc). The example below
+shows a channel factory without SDK-managed authentication.
 
 ```java
 Function<String, Channel> channelFactory = agentUrl ->
@@ -261,13 +299,16 @@ Client client = Client
 
 The SDK does not add credentials to requests by default. Add an `AuthInterceptor` to each transport
 configuration that must authenticate. It reads the security requirements of the Agent Card, selects the
-first alternative whose schemes it can satisfy, and adds a header for each scheme of that alternative. A
-`CredentialService` returns the credential of a security scheme, by the scheme's name in the Agent Card,
-or `null` when it has none:
+first alternative whose schemes it can satisfy, and adds a header for each scheme of that alternative.
+A `CredentialService` checks the transport's destination and the scheme name from the Agent Card
+before returning a credential. It returns `null` when no credential matches.
 
 ```java
-CredentialService credentialService = (schemeName, context) ->
-        "bearerAuth".equals(schemeName) ? System.getenv("AGENT_TOKEN") : null;
+String approvedDestination = HttpEndpoint.normalizeJsonRpc("https://agent.example/rpc");
+CredentialService credentialService = (destination, schemeName, context) ->
+        approvedDestination.equals(destination) && "bearerAuth".equals(schemeName)
+                ? System.getenv("AGENT_TOKEN")
+                : null;
 
 Client client = Client
         .builder(agentCard)
@@ -277,8 +318,10 @@ Client client = Client
         .build();
 ```
 
-`InMemoryContextCredentialService` stores credentials per session, using the `sessionId` entry of the
-`ClientCallContext` state.
+Choose the approved endpoint from application configuration. `InMemoryContextCredentialService`
+scopes credentials by destination, tenant, session, and scheme, using the `sessionId` entry of the
+`ClientCallContext` state. Use `setTenantCredential` for tenant-scoped calls. See
+[Credential destinations for HTTP transports](security#credential-destinations-for-http-transports).
 
 Use `AuthInterceptor.builder(credentialService)` to change the defaults:
 
@@ -286,8 +329,8 @@ Use `AuthInterceptor.builder(credentialService)` to change the defaults:
   TLS schemes of the Agent Card are satisfied. The interceptor cannot see the TLS configuration of the
   transport, so by default it selects another alternative.
 - `additionalApiKeyHeaders(...)` allows API keys in headers other than the default ones, such as
-  `X-API-Key`. A request with such a header does not follow POST redirects unless the header is also in
-  `redirectAllowedHeaders`.
+  `X-Custom-Key`. The built-in HTTP transports disable POST redirects when an authentication
+  interceptor is configured.
 
 ```java
 // An A2AHttpClient whose TLS context presents a client certificate

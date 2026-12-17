@@ -36,7 +36,7 @@ public class QuarkusA2AJSONRPCWithAuthAndroidTest extends AbstractA2AServerWithA
     @Override
     protected void configureTransportWithAuth(ClientBuilder builder) {
         AuthInterceptor authInterceptor = new AuthInterceptor(
-                (schemeName, context) -> BASIC_AUTH_SCHEME_NAME.equals(schemeName) ? getEncodedCredentials() : null
+                (destination, schemeName, context) -> getTransportUrl().equals(destination) && BASIC_AUTH_SCHEME_NAME.equals(schemeName) ? getEncodedCredentials() : null
         );
 
         JSONRPCTransportConfig config = new JSONRPCTransportConfigBuilder()

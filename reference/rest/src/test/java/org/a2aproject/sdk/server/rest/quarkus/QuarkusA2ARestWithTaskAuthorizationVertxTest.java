@@ -33,7 +33,7 @@ public class QuarkusA2ARestWithTaskAuthorizationVertxTest extends AbstractA2ASer
     @Override
     protected void configureTransportWithCredentials(ClientBuilder builder, String username, String password) {
         AuthInterceptor authInterceptor = new AuthInterceptor(
-                (schemeName, context) -> BASIC_AUTH_SCHEME_NAME.equals(schemeName)
+                (destination, schemeName, context) -> getTransportUrl().equals(destination) && BASIC_AUTH_SCHEME_NAME.equals(schemeName)
                         ? getEncodedCredentials(username, password) : null);
         builder.withTransport(RestTransport.class,
                 new RestTransportConfigBuilder()

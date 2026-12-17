@@ -24,4 +24,21 @@ public abstract class ClientCallInterceptor_v0_3 {
      */
     public abstract PayloadAndHeaders_v0_3 intercept(String methodName, Object payload, Map<String, String> headers,
                                                      AgentCard_v0_3 agentCard, @Nullable ClientCallContext_v0_3 clientCallContext);
+    /**
+     * Intercept a call with its transport-selected destination. For gRPC this is the trusted
+     * recipient of an SDK-managed binding, or the channel authority without one. Existing interceptors
+     * continue to receive calls through the legacy overload.
+     *
+     * @param destination trusted destination, or null when unavailable
+     * @param methodName protocol method
+     * @param payload request payload
+     * @param headers request headers
+     * @param agentCard agent card
+     * @param clientCallContext call context
+     * @return modified payload and headers
+     */
+    public PayloadAndHeaders_v0_3 intercept(@Nullable String destination, String methodName, Object payload,
+            Map<String, String> headers, AgentCard_v0_3 agentCard, @Nullable ClientCallContext_v0_3 clientCallContext) {
+        return intercept(methodName, payload, headers, agentCard, clientCallContext);
+    }
 }

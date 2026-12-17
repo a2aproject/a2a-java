@@ -117,7 +117,7 @@ public class JSONRPCTransport implements ClientTransport, AutoCloseable {
         this.httpLifecycle = new HttpStreamLifecycle(selected);
         this.agentCard = agentCard;
         this.interceptors = interceptors == null ? null : List.copyOf(interceptors);
-        this.postRedirectPolicy = postRedirectPolicy;
+        this.postRedirectPolicy = postRedirectPolicy.withInterceptors(this.interceptors);
     }
 
     @Override
