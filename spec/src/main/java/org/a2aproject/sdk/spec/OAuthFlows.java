@@ -8,7 +8,7 @@ import org.jspecify.annotations.Nullable;
  * This record specifies which OAuth 2.0 flows the agent supports and their configurations,
  * including authorization and token endpoints, scopes, and refresh URLs.
  * <p>
- * All fields are optional; only the flows supported by the agent should be specified.
+ * All fields are optional; at most one flow may be specified.
  *
  * @param authorizationCode OAuth 2.0 authorization code flow configuration
  * @param clientCredentials OAuth 2.0 client credentials flow configuration
@@ -19,6 +19,15 @@ import org.jspecify.annotations.Nullable;
  */
 public record OAuthFlows(@Nullable AuthorizationCodeOAuthFlow authorizationCode, @Nullable ClientCredentialsOAuthFlow clientCredentials,
                          @Nullable DeviceCodeOAuthFlow deviceCode) {
+
+    public OAuthFlows {
+        int configuredFlows = (authorizationCode != null ? 1 : 0)
+                + (clientCredentials != null ? 1 : 0)
+                + (deviceCode != null ? 1 : 0);
+        if (configuredFlows > 1) {
+            throw new IllegalArgumentException("Only one OAuth flow may be configured");
+        }
+    }
 
     /**
      * Create a new Builder
