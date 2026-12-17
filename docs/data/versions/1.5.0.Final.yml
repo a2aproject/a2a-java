@@ -1,7 +1,7 @@
 label: "1.5.0.Final"
 path: "1_5_0_Final"
 sortOrder: 6
-defaultVersion: true
+defaultVersion: false
 devVersion: false
 menu:
   - title: "Getting Started"
