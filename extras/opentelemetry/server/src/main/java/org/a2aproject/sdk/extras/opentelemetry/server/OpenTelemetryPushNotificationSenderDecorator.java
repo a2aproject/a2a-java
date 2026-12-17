@@ -19,6 +19,7 @@ import jakarta.decorator.Decorator;
 import jakarta.decorator.Delegate;
 import jakarta.enterprise.inject.Any;
 import jakarta.inject.Inject;
+import org.a2aproject.sdk.extras.opentelemetry.ErrorTypes;
 import org.a2aproject.sdk.server.tasks.PushNotificationSender;
 import org.a2aproject.sdk.spec.Message;
 import org.a2aproject.sdk.spec.StreamingEventKind;
@@ -108,12 +109,12 @@ public abstract class OpenTelemetryPushNotificationSenderDecorator implements Pu
             return result;
         } catch (Error err) {
             String errorDescription = err.getMessage() != null ? err.getMessage() : err.getClass().getName();
-            span.setAttribute(ERROR_TYPE, errorDescription);
+            span.setAttribute(ERROR_TYPE, ErrorTypes.of(err));
             span.setStatus(StatusCode.ERROR, errorDescription);
             throw err;
         } catch (Exception ex) {
             String errorDescription = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getName();
-            span.setAttribute(ERROR_TYPE, errorDescription);
+            span.setAttribute(ERROR_TYPE, ErrorTypes.of(ex));
             span.setStatus(StatusCode.ERROR, errorDescription);
             throw ex;
         } finally {
