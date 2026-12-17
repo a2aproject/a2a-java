@@ -19,6 +19,8 @@ import java.net.http.HttpHeaders;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.WebSocket;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
@@ -415,6 +417,55 @@ public class JdkA2AHttpClientTest {
 
         assertEquals(302, response.status(),
                 "GET must not follow native redirects; the SDK always uses a no-redirect client");
+    }
+
+    @Test
+    public void cancellationAfterCompleteResponseDoesNotCancelExchange() throws Exception {
+        AtomicReference<HttpResponse.BodySubscriber<?>> subscriber = new AtomicReference<>();
+        AtomicReference<CompletableFuture<Void>> result = new AtomicReference<>();
+        AtomicBoolean requestCancelled = new AtomicBoolean();
+        HttpClient fakeClient = new StubHttpClient() {
+            @Override
+            public <T> CompletableFuture<HttpResponse<T>> sendAsync(
+                    HttpRequest request, HttpResponse.BodyHandler<T> handler) {
+                subscriber.set(handler.apply(new FakeResponseInfo(200, "application/json")));
+                return new CompletableFuture<>() {
+                    @Override
+                    public boolean cancel(boolean mayInterruptIfRunning) {
+                        requestCancelled.set(true);
+                        return super.cancel(mayInterruptIfRunning);
+                    }
+                };
+            }
+        };
+
+        result.set(new JdkA2AHttpClient(fakeClient).createPost().url("http://example.com/")
+                .body("{}").postAsyncSSE(event -> result.get().cancel(true), error -> {}, () -> {}));
+        subscriber.get().onSubscribe(new NoOpSubscription());
+        subscriber.get().onNext(List.of(ByteBuffer.wrap("{}".getBytes(StandardCharsets.UTF_8))));
+        subscriber.get().onComplete();
+
+        assertTrue(result.get().isCancelled());
+        assertFalse(requestCancelled.get(), "A completed response must not cancel the underlying exchange");
+    }
+
+    @Test
+    public void cancellationWhileResponseIsActiveCancelsExchange() throws Exception {
+        AtomicReference<CompletableFuture<?>> request = new AtomicReference<>();
+        HttpClient fakeClient = new StubHttpClient() {
+            @Override
+            public <T> CompletableFuture<HttpResponse<T>> sendAsync(
+                    HttpRequest httpRequest, HttpResponse.BodyHandler<T> handler) {
+                CompletableFuture<HttpResponse<T>> future = new CompletableFuture<>();
+                request.set(future);
+                return future;
+            }
+        };
+
+        CompletableFuture<Void> result = new JdkA2AHttpClient(fakeClient).createPost()
+                .url("http://example.com/").body("{}").postAsyncSSE(event -> {}, error -> {}, () -> {});
+        result.cancel(true);
+        assertTrue(request.get().isCancelled());
     }
 
     @Test
