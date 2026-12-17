@@ -834,6 +834,19 @@ public class DefaultRequestHandler implements RequestHandler {
             }
             // Create queue with real taskId (no tempId parameter needed)
             queue = queueManager.createOrTap(queueTaskId);
+
+            // Store push notification config SYNCHRONOUSLY for new tasks before agent starts (mirrors streaming logic)
+            // This ensures config is available when MainEventBusProcessor sends push notifications,
+            // including for an agent that finishes before its first event is consumed here
+            // For existing tasks, config is stored in initMessageSend()
+            if (mss.task() == null && shouldAddPushInfo(params)) {
+                LOGGER.debug("Storing push notification config for new task {} EARLY (original taskId from params: {})",
+                        queueTaskId, params.message().taskId());
+                String version = context != null ? context.getRequestedProtocolVersion() : null;
+                pushConfigStore.setInfo(TaskPushNotificationConfig.builder(params.configuration().taskPushNotificationConfig())
+                        .taskId(queueTaskId).build(), version);
+            }
+
             resultAggregator = new ResultAggregator(mss.taskManager, null, executor, eventConsumerExecutor,
                             SECONDS.toNanos(reconciliationTimeoutSeconds));
 
@@ -889,16 +902,6 @@ public class DefaultRequestHandler implements RequestHandler {
             kind = etai.eventType();
 
             // No ID switching needed - agent uses context.getTaskId() which is the same as queue key
-
-            // Store push notification config for newly created tasks (mirrors streaming logic)
-            // Only for NEW tasks - existing tasks are handled by initMessageSend()
-            if (mss.task() == null && kind instanceof Task createdTask && shouldAddPushInfo(params)) {
-                LOGGER.debug("Storing push notification config for new task {} (original taskId from params: {})",
-                        createdTask.id(), params.message().taskId());
-                String version = context != null ? context.getRequestedProtocolVersion() : null;
-                pushConfigStore.setInfo(TaskPushNotificationConfig.builder(params.configuration().taskPushNotificationConfig())
-                        .taskId(createdTask.id()).build(), version);
-            }
 
             // Check if task requires immediate return (AUTH_REQUIRED)
             // AUTH_REQUIRED expects the client to receive it immediately and handle it out-of-band,

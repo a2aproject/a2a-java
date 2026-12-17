@@ -1743,6 +1743,66 @@ public class DefaultRequestHandlerTest {
     }
 
     /**
+     * Verify that onMessageSend stores the push notification config of a new task
+     * before the agent starts, as onMessageSendStream does, so the events of an agent
+     * that completes at once are still pushed.
+     */
+    @Test
+    void testPushConfigStoredBeforeAgentStarts_OnMessageSend_NewTask() throws Exception {
+        // Record each push that finds a config for its task when it is sent
+        List<StreamingEventKind> pushedWithConfig = new CopyOnWriteArrayList<>();
+        PushNotificationSender recorder = (event, snapshot) -> {
+            String id = event instanceof Task t ? t.id()
+                    : event instanceof TaskStatusUpdateEvent s ? s.taskId() : null;
+            if (id != null && !pushConfigStore.getInfo(new ListTaskPushNotificationConfigsParams(id)).configs().isEmpty()) {
+                pushedWithConfig.add(event);
+            }
+            return true;
+        };
+        InMemoryTaskStore pushTaskStore = new InMemoryTaskStore();
+        MainEventBus pushBus = new MainEventBus();
+        InMemoryQueueManager pushQueueManager = new InMemoryQueueManager(pushTaskStore, pushBus);
+        MainEventBusProcessor pushProcessor = new MainEventBusProcessor(pushBus, pushTaskStore, recorder, pushQueueManager);
+        // Send each push before its event reaches the request's consumer
+        pushProcessor.setPushNotificationExecutor(Runnable::run);
+        EventQueueUtil.start(pushProcessor);
+        try {
+            DefaultRequestHandler handler = DefaultRequestHandler.builder()
+                    .agentExecutor(executor)
+                    .taskStore(pushTaskStore)
+                    .queueManager(pushQueueManager)
+                    .pushConfigStore(pushConfigStore)
+                    .pushNotificationsEnabled(true)
+                    .mainEventBusProcessor(pushProcessor)
+                    .executor(internalExecutor)
+                    .eventConsumerExecutor(internalExecutor)
+                    .authorizationRequired(false)
+                    .build();
+            agentExecutorExecute = (context, emitter) -> emitter.complete();
+
+            MessageSendParams params = MessageSendParams.builder()
+                    .message(MESSAGE)
+                    .configuration(MessageSendConfiguration.builder()
+                            .acceptedOutputModes(List.of())
+                            .taskPushNotificationConfig(TaskPushNotificationConfig.builder()
+                                    .id("early-push-config")
+                                    .url("http://example.com/webhook")
+                                    .build())
+                            .build())
+                    .build();
+
+            EventKind result = handler.onMessageSend(params, contextWithVersion("1.0"));
+
+            assertInstanceOf(Task.class, result);
+            assertTrue(pushedWithConfig.stream().anyMatch(e -> e instanceof TaskStatusUpdateEvent s
+                            && s.status().state() == TaskState.TASK_STATE_COMPLETED),
+                    "The COMPLETED status should be pushed with the config from the request, got " + pushedWithConfig);
+        } finally {
+            EventQueueUtil.stop(pushProcessor);
+        }
+    }
+
+    /**
      * Verify that onMessageSend stores the protocol version when the request
      * includes a push notification config on a follow-up to an existing task.
      */
