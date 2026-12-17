@@ -115,15 +115,20 @@ a2a.push-notification.url.allow-private-network-targets=false
 
 # TTL in seconds for DNS resolution caching during URL validation (default: 30, 0 to disable)
 a2a.push-notification.url.dns-cache-ttl-seconds=30
+
+# Additional network-specific NAT64 prefixes, comma-separated (default: none)
+a2a.push-notification.url.nat64-prefixes=2001:db8:1234::/48
 ```
 
 **`a2a.push-notification.enabled`** controls whether the server accepts push notification configurations. When `false`, push notification configs embedded in `sendMessage` requests are silently ignored, and explicit `CreateTaskPushNotificationConfig` calls return `UnsupportedOperationError`.
 
 **`a2a.push-notification.url.allowed-schemes`** restricts which URL schemes are accepted for push notification targets. Defaults to `https` only. To also allow plain HTTP (e.g. in development), set to `http,https`.
 
-**`a2a.push-notification.url.allow-private-network-targets`** controls whether push notifications can target private/internal network addresses. The default (`false`) blocks loopback addresses, link-local (169.254.x.x), site-local (10.x, 172.16.x, 192.168.x), RFC 6598 shared space (100.64.0.0/10), IPv6 unique-local (fc00::/7), IPv4-mapped IPv6 variants, and multicast addresses. This prevents Server-Side Request Forgery (SSRF) attacks where a client registers a push notification URL pointing to internal infrastructure. Set to `true` **only** in trusted development environments.
+**`a2a.push-notification.url.allow-private-network-targets`** controls whether push notifications can target private/internal network addresses. The default (`false`) blocks 0.0.0.0/8, loopback addresses, link-local (169.254.x.x), site-local (10.x, 172.16.x, 192.168.x), RFC 6598 shared space (100.64.0.0/10), IPv6 unique-local (fc00::/7), IPv4-mapped IPv6 variants, and multicast addresses. This prevents Server-Side Request Forgery (SSRF) attacks where a client registers a push notification URL pointing to internal infrastructure. Set to `true` **only** in trusted development environments.
 
 **`a2a.push-notification.url.dns-cache-ttl-seconds`** controls how long (in seconds) resolved DNS results are cached during URL validation. Defaults to `30`. Caching avoids a blocking DNS lookup on every push notification delivery. Set to `0` to disable caching entirely (every validation triggers a fresh DNS resolution).
+
+**`a2a.push-notification.url.nat64-prefixes`** lists additional network-specific NAT64 IPv6 prefixes used by the deployment, separated by commas. The validator extracts and checks embedded IPv4 addresses for matching prefixes. Prefixes must be IPv6 network addresses with an RFC 6052 prefix length of `/32`, `/40`, `/48`, `/56`, `/64`, or `/96`; invalid configuration causes validation to fail. The well-known `64:ff9b::/96` prefix is always checked. Configure every translation prefix in use and enforce outbound restrictions at the network boundary, including after translation.
 
 The `DefaultPushNotificationUrlValidator` enforces these policies. Custom implementations can be provided via CDI by implementing `PushNotificationUrlValidator`.
 
