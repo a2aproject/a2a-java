@@ -3,6 +3,7 @@ package org.a2aproject.sdk.server.extensions;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.TreeSet;
 
 import org.a2aproject.sdk.server.ServerCallContext;
 import org.a2aproject.sdk.spec.AgentCard;
@@ -44,6 +45,21 @@ public class A2AExtensions {
             }
         }
         return null;
+    }
+
+    /**
+     * Returns the value of the {@code A2A-Extensions} response header for the extensions activated in the
+     * given context: their URIs, sorted and comma-separated.
+     *
+     * @param context the server call context
+     * @return the header value, or {@code null} if no extension was activated
+     */
+    public static @Nullable String getActivatedExtensionsHeaderValue(ServerCallContext context) {
+        Set<String> activatedExtensions = context.getActivatedExtensions();
+        if (activatedExtensions.isEmpty()) {
+            return null;
+        }
+        return String.join(",", new TreeSet<>(activatedExtensions));
     }
 
     /**

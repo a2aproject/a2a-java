@@ -41,6 +41,7 @@ import io.vertx.core.http.HttpServerResponse;
 import io.vertx.ext.web.RequestBody;
 import io.vertx.ext.web.RoutingContext;
 import org.jspecify.annotations.Nullable;
+import org.a2aproject.sdk.common.A2AHeaders;
 import org.a2aproject.sdk.jsonrpc.common.wrappers.ListTasksResult;
 import org.a2aproject.sdk.server.AgentCardCacheMetadata;
 import org.a2aproject.sdk.server.ServerCallContext;
@@ -178,6 +179,40 @@ public class A2AServerRoutesTest {
         ServerCallContext capturedContext = contextCaptor.getValue();
         assertNotNull(capturedContext);
         assertEquals(GET_TASK_METHOD, capturedContext.getState().get(METHOD_NAME_KEY));
+    }
+
+    @Test
+    public void testActivatedExtensions_ReturnedInResponseHeader() {
+        when(mockRoutingContext.pathParam("taskId")).thenReturn("task123");
+        HTTPRestResponse mockHttpResponse = mock(HTTPRestResponse.class);
+        when(mockHttpResponse.getStatusCode()).thenReturn(200);
+        when(mockHttpResponse.getContentType()).thenReturn(APPLICATION_JSON);
+        when(mockHttpResponse.getBody()).thenReturn("{}");
+        when(mockRestHandler.getTask(any(ServerCallContext.class), anyString(), anyString(), any()))
+                .thenAnswer(invocation -> {
+                    ServerCallContext context = invocation.getArgument(0);
+                    context.activateExtension("https://example.com/ext/b");
+                    context.activateExtension("https://example.com/ext/a");
+                    return mockHttpResponse;
+                });
+
+        routes.getTask(mockRoutingContext);
+
+        verify(mockResponse).putHeader(A2AHeaders.A2A_EXTENSIONS, "https://example.com/ext/a,https://example.com/ext/b");
+    }
+
+    @Test
+    public void testNoActivatedExtensions_NoResponseHeader() {
+        when(mockRoutingContext.pathParam("taskId")).thenReturn("task123");
+        HTTPRestResponse mockHttpResponse = mock(HTTPRestResponse.class);
+        when(mockHttpResponse.getStatusCode()).thenReturn(200);
+        when(mockHttpResponse.getContentType()).thenReturn(APPLICATION_JSON);
+        when(mockHttpResponse.getBody()).thenReturn("{}");
+        when(mockRestHandler.getTask(any(ServerCallContext.class), anyString(), anyString(), any())).thenReturn(mockHttpResponse);
+
+        routes.getTask(mockRoutingContext);
+
+        verify(mockResponse, never()).putHeader(eq(A2AHeaders.A2A_EXTENSIONS), anyString());
     }
 
     @Test

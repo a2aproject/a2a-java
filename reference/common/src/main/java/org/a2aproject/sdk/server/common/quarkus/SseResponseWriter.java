@@ -62,6 +62,30 @@ public final class SseResponseWriter {
             RoutingContext rc,
             ServerCallContext context,
             @Nullable Runnable onSubscribedHook) {
+        writeSseStrings(sseStrings, rc, context, onSubscribedHook, null);
+    }
+
+    /**
+     * Subscribes to {@code sseStrings} and writes each SSE event to the HTTP response, letting the caller
+     * add response headers right before they are sent.
+     *
+     * <p>The headers are sent with the first event, or when the stream completes if it has no events, so
+     * {@code beforeHeadersSent} sees what the agent did up to that point. Anything that would change the
+     * headers after the first event is not reflected.
+     *
+     * @param sseStrings the SSE-formatted event stream
+     * @param rc the Vert.x routing context
+     * @param context the A2A server call context (for EventConsumer cancellation)
+     * @param onSubscribedHook optional hook invoked once the subscriber is attached; used by tests
+     * @param beforeHeadersSent optional hook invoked right before the response headers are sent, which can
+     *                          add headers to {@code rc.response()}
+     */
+    public static void writeSseStrings(
+            Multi<String> sseStrings,
+            RoutingContext rc,
+            ServerCallContext context,
+            @Nullable Runnable onSubscribedHook,
+            @Nullable Runnable beforeHeadersSent) {
         HttpServerResponse response = rc.response();
 
         sseStrings.subscribe().withSubscriber(new Flow.Subscriber<String>() {
@@ -103,6 +127,9 @@ public final class SseResponseWriter {
                     }
                     headers.set("Cache-Control", "no-cache");
                     headers.set("X-Accel-Buffering", "no");  // disables nginx proxy buffering
+                    if (beforeHeadersSent != null) {
+                        beforeHeadersSent.run();
+                    }
                     response.setChunked(true);
                     response.setWriteQueueMaxSize(1);  // Vert.x default buffering breaks SSE flushing
 
@@ -137,6 +164,9 @@ public final class SseResponseWriter {
                     MultiMap headers = response.headers();
                     if (headers.get(CONTENT_TYPE) == null) {
                         headers.set(CONTENT_TYPE, SERVER_SENT_EVENTS);
+                    }
+                    if (beforeHeadersSent != null) {
+                        beforeHeadersSent.run();
                     }
                 }
                 // Guard against duplicate end() if the client disconnected concurrently
