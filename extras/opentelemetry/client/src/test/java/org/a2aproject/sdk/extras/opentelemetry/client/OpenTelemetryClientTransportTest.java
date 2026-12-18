@@ -59,6 +59,7 @@ import org.a2aproject.sdk.spec.MessageSendParams;
 import org.a2aproject.sdk.spec.StreamingEventKind;
 import org.a2aproject.sdk.spec.Task;
 import org.a2aproject.sdk.spec.TaskIdParams;
+import org.a2aproject.sdk.spec.TaskNotFoundError;
 import org.a2aproject.sdk.spec.TaskPushNotificationConfig;
 import org.a2aproject.sdk.spec.TaskQueryParams;
 import org.a2aproject.sdk.spec.TextPart;
@@ -163,9 +164,23 @@ class OpenTelemetryClientTransportTest {
                 () -> transport.sendMessage(request, context));
 
         assertEquals(expectedException, exception);
+        verify(span).setAttribute(ERROR_TYPE, A2AClientException.class.getName());
         verify(span).setStatus(StatusCode.ERROR, "Test error");
         verify(span).end();
         verify(scope).close();
+    }
+
+    @Test
+    void testGetTask_ThrowsA2AError() throws A2AClientException {
+        TaskQueryParams request = new TaskQueryParams("task-123", null);
+        A2AClientException expectedException = new A2AClientException("Task not found", new TaskNotFoundError());
+        when(delegate.getTask(eq(request), any(ClientCallContext.class))).thenThrow(expectedException);
+
+        assertThrows(A2AClientException.class, () -> transport.getTask(request, context));
+
+        verify(span).setAttribute(ERROR_TYPE, "TASK_NOT_FOUND");
+        verify(span).setStatus(StatusCode.ERROR, "Task not found");
+        verify(span).end();
     }
 
     @Test

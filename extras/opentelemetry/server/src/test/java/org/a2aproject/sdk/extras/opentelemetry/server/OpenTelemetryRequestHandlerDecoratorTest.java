@@ -195,7 +195,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
 
             assertThrows(TaskNotFoundError.class, () -> decorator.onGetTask(params, context));
 
-            verify(span).setAttribute(ERROR_TYPE, error.getMessage());
+            verify(span).setAttribute(ERROR_TYPE, "TASK_NOT_FOUND");
             verify(span).setStatus(StatusCode.ERROR, error.getMessage());
             verify(span).end();
         }
@@ -227,7 +227,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
 
             assertThrows(InvalidRequestError.class, () -> decorator.onListTasks(params, context));
 
-            verify(span).setAttribute(ERROR_TYPE, error.getMessage());
+            verify(span).setAttribute(ERROR_TYPE, "INVALID_REQUEST");
             verify(span).setStatus(StatusCode.ERROR, error.getMessage());
             verify(span).end();
         }
@@ -265,7 +265,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
 
             assertThrows(TaskNotFoundError.class, () -> decorator.onCancelTask(params, context));
 
-            verify(span).setAttribute(ERROR_TYPE, error.getMessage());
+            verify(span).setAttribute(ERROR_TYPE, "TASK_NOT_FOUND");
             verify(span).setStatus(StatusCode.ERROR, error.getMessage());
             verify(span).end();
         }
@@ -316,7 +316,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
 
             assertThrows(InvalidRequestError.class, () -> decorator.onMessageSend(params, context));
 
-            verify(span).setAttribute(ERROR_TYPE, error.getMessage());
+            verify(span).setAttribute(ERROR_TYPE, "INVALID_REQUEST");
             verify(span).setStatus(StatusCode.ERROR, error.getMessage());
             verify(span).end();
         }
@@ -362,7 +362,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
 
             assertThrows(InvalidRequestError.class, () -> decorator.onMessageSendStream(params, context));
 
-            verify(span).setAttribute(ERROR_TYPE, error.getMessage());
+            verify(span).setAttribute(ERROR_TYPE, "INVALID_REQUEST");
             verify(span).setStatus(StatusCode.ERROR, error.getMessage());
             verify(span).end();
             verify(streamingHistogram).record(anyDouble(), any(Attributes.class));
@@ -650,7 +650,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
 
             assertThrows(InvalidRequestError.class, () -> decorator.onCreateTaskPushNotificationConfig(params, context));
 
-            verify(span).setAttribute(ERROR_TYPE, error.getMessage());
+            verify(span).setAttribute(ERROR_TYPE, "INVALID_REQUEST");
             verify(span).setStatus(StatusCode.ERROR, error.getMessage());
             verify(span).end();
         }
@@ -683,7 +683,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
 
             assertThrows(TaskNotFoundError.class, () -> decorator.onGetTaskPushNotificationConfig(params, context));
 
-            verify(span).setAttribute(ERROR_TYPE, error.getMessage());
+            verify(span).setAttribute(ERROR_TYPE, "TASK_NOT_FOUND");
             verify(span).setStatus(StatusCode.ERROR, error.getMessage());
             verify(span).end();
         }
@@ -715,7 +715,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
 
             assertThrows(TaskNotFoundError.class, () -> decorator.onSubscribeToTask(params, context));
 
-            verify(span).setAttribute(ERROR_TYPE, error.getMessage());
+            verify(span).setAttribute(ERROR_TYPE, "TASK_NOT_FOUND");
             verify(span).setStatus(StatusCode.ERROR, error.getMessage());
             verify(span).end();
             verify(streamingHistogram).record(anyDouble(), any(Attributes.class));
@@ -858,7 +858,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
 
             assertThrows(InvalidRequestError.class, () -> decorator.onListTaskPushNotificationConfigs(params, context));
 
-            verify(span).setAttribute(ERROR_TYPE, error.getMessage());
+            verify(span).setAttribute(ERROR_TYPE, "INVALID_REQUEST");
             verify(span).setStatus(StatusCode.ERROR, error.getMessage());
             verify(span).end();
         }
@@ -888,7 +888,7 @@ class OpenTelemetryRequestHandlerDecoratorTest {
 
             assertThrows(TaskNotFoundError.class, () -> decorator.onDeleteTaskPushNotificationConfig(params, context));
 
-            verify(span).setAttribute(ERROR_TYPE, error.getMessage());
+            verify(span).setAttribute(ERROR_TYPE, "TASK_NOT_FOUND");
             verify(span).setStatus(StatusCode.ERROR, error.getMessage());
             verify(span).end();
         }
