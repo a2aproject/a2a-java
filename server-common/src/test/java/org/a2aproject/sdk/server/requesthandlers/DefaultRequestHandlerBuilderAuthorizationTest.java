@@ -13,8 +13,10 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
+import jakarta.enterprise.event.Event;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -28,6 +30,8 @@ import org.a2aproject.sdk.server.ServerCallContext;
 import org.a2aproject.sdk.server.agentexecution.AgentExecutor;
 import org.a2aproject.sdk.server.agentexecution.RequestContext;
 import org.a2aproject.sdk.server.auth.SimpleTaskAuthorizationProvider;
+import org.a2aproject.sdk.server.auth.TaskAuthorizationDecision;
+import org.a2aproject.sdk.server.auth.TaskAuthorizationDecision.Check;
 import org.a2aproject.sdk.server.auth.TaskAuthorizationProvider;
 import org.a2aproject.sdk.server.auth.TaskOperation;
 import org.a2aproject.sdk.server.auth.User;
@@ -76,7 +80,7 @@ class DefaultRequestHandlerBuilderAuthorizationTest {
             .acceptedOutputModes(List.of())
             .build();
 
-    private RequestHandler handlerWith(TaskStore store, TaskAuthorizationProvider authorization) {
+    private DefaultRequestHandler handlerWith(TaskStore store, TaskAuthorizationProvider authorization) {
         return DefaultRequestHandler.builder()
                 .agentExecutor(completingAgentExecutor())
                 .taskStore(store)
@@ -127,6 +131,34 @@ class DefaultRequestHandlerBuilderAuthorizationTest {
         if (executor != null) {
             executor.shutdownNow();
         }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void reportsThePermissionChecksThatActuallyRun() {
+        TaskAuthorizationProvider provider = mock(TaskAuthorizationProvider.class);
+        DefaultRequestHandler instrumented = handlerWith(taskStore, provider);
+        Event<TaskAuthorizationDecision> decisions = mock(Event.class);
+        instrumented.authorizationDecisions = decisions;
+        ServerCallContext context = contextForUser("user");
+        saveTask("task-1");
+        when(provider.checkRead(context, "task-1", TaskOperation.GET_TASK)).thenReturn(true);
+
+        instrumented.authorizeTaskAccess(null, context, TaskOperation.MESSAGE_SEND_STREAM);
+        verifyNoInteractions(decisions);
+
+        Message message = Message.builder().role(Message.Role.ROLE_USER).parts(new TextPart("hello")).build();
+        MessageSendParams params = MessageSendParams.builder().message(message).build();
+        assertThrows(TaskNotFoundError.class, () -> instrumented.onMessageSendStream(params, context));
+        verify(decisions).fire(new TaskAuthorizationDecision(TaskOperation.MESSAGE_SEND_STREAM, null, Check.CREATE, false));
+
+        assertEquals("task-1", instrumented.onGetTask(new TaskQueryParams("task-1", null, null), context).id());
+        verify(decisions).fire(new TaskAuthorizationDecision(TaskOperation.GET_TASK, "task-1", Check.READ, true));
+
+        assertThrows(TaskNotFoundError.class,
+                () -> instrumented.authorizeTaskAccess("task-1", context, TaskOperation.MESSAGE_SEND_STREAM));
+        verify(decisions).fire(new TaskAuthorizationDecision(TaskOperation.MESSAGE_SEND_STREAM, "task-1", Check.PREFLIGHT_READ, false));
+        verifyNoMoreInteractions(decisions);
     }
 
     @ParameterizedTest(name = "{0} rejects blank {1}")

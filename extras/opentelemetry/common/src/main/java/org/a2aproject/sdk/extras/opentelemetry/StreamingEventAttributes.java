@@ -1,5 +1,7 @@
 package org.a2aproject.sdk.extras.opentelemetry;
 
+import static org.a2aproject.sdk.extras.opentelemetry.A2AObservabilityNames.A2A_TASK_ID;
+import static org.a2aproject.sdk.extras.opentelemetry.A2AObservabilityNames.A2A_TASK_STATE;
 import static org.a2aproject.sdk.extras.opentelemetry.A2AObservabilityNames.ERROR_TYPE;
 import static org.a2aproject.sdk.extras.opentelemetry.A2AObservabilityNames.ERROR_TYPE_VALUE;
 import static org.a2aproject.sdk.extras.opentelemetry.A2AObservabilityNames.GENAI_OPERATION_NAME;
@@ -37,20 +39,26 @@ public final class StreamingEventAttributes {
                 TaskStatusUpdateEvent event = (TaskStatusUpdateEvent) item;
                 builder.setAttribute(GENAI_TASK_STATUS_STATE, event.status().state().name());
                 builder.setAttribute(GENAI_TASK_ID, event.taskId());
+                builder.setAttribute(A2A_TASK_STATE, event.status().state().name());
+                builder.setAttribute(A2A_TASK_ID, event.taskId());
             }
             case Task.STREAMING_EVENT_ID -> {
                 Task task = (Task) item;
                 builder.setAttribute(GENAI_TASK_STATUS_STATE, task.status().state().name());
                 builder.setAttribute(GENAI_TASK_ID, task.id());
+                builder.setAttribute(A2A_TASK_STATE, task.status().state().name());
+                builder.setAttribute(A2A_TASK_ID, task.id());
             }
             case TaskArtifactUpdateEvent.STREAMING_EVENT_ID -> {
                 TaskArtifactUpdateEvent event = (TaskArtifactUpdateEvent) item;
                 builder.setAttribute(GENAI_TASK_ID, event.taskId());
+                builder.setAttribute(A2A_TASK_ID, event.taskId());
             }
             case Message.STREAMING_EVENT_ID -> {
                 Message message = (Message) item;
                 if (message.taskId() != null) {
                     builder.setAttribute(GENAI_TASK_ID, message.taskId());
+                    builder.setAttribute(A2A_TASK_ID, message.taskId());
                 }
             }
             default -> {

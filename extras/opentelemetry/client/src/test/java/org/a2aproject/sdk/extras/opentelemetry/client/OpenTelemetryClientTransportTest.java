@@ -38,10 +38,12 @@ import io.opentelemetry.api.trace.SpanKind;
 import io.opentelemetry.api.trace.StatusCode;
 import io.opentelemetry.api.trace.Tracer;
 import io.opentelemetry.context.Scope;
+import java.util.HashMap;
 import java.util.List;
 import java.util.function.Consumer;
 import org.a2aproject.sdk.client.transport.spi.ClientTransport;
 import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallContext;
+import org.a2aproject.sdk.extras.opentelemetry.ProtocolLogEmitter;
 import org.a2aproject.sdk.jsonrpc.common.wrappers.ListTasksResult;
 import org.a2aproject.sdk.spec.A2AClientException;
 import org.a2aproject.sdk.spec.A2AMethods;
@@ -111,7 +113,7 @@ class OpenTelemetryClientTransportTest {
         when(spanBuilder.startSpan()).thenReturn(span);
         when(span.makeCurrent()).thenReturn(scope);
         when(span.getSpanContext()).thenReturn(spanContext);
-        when(context.getHeaders()).thenReturn(new java.util.HashMap<>());
+        when(context.getHeaders()).thenReturn(new HashMap<>());
 
         transport = new OpenTelemetryClientTransport(delegate, tracer);
     }
@@ -132,7 +134,7 @@ class OpenTelemetryClientTransportTest {
         verify(spanBuilder).setSpanKind(SpanKind.CLIENT);
         verify(spanBuilder).setAttribute(GENAI_REQUEST, "request-string");
         verify(span).setAttribute(GENAI_RESPONSE, "response-string");
-        verify(span).setStatus(StatusCode.OK);
+        verify(span, never()).setStatus(StatusCode.OK);
         verify(span).end();
         verify(scope).close();
     }
@@ -181,8 +183,7 @@ class OpenTelemetryClientTransportTest {
         verify(tracer).spanBuilder(A2AMethods.SEND_STREAMING_MESSAGE_METHOD);
         verify(spanBuilder).setSpanKind(SpanKind.CLIENT);
         verify(spanBuilder).setAttribute(GENAI_REQUEST, "request-string");
-        verify(span).setStatus(StatusCode.OK);
-        verify(span).end();
+        verify(span, never()).end();
 
         ArgumentCaptor<Consumer<StreamingEventKind>> eventConsumerCaptor = ArgumentCaptor.forClass(Consumer.class);
         ArgumentCaptor<Consumer<Throwable>> errorConsumerCaptor = ArgumentCaptor.forClass(Consumer.class);
@@ -207,7 +208,7 @@ class OpenTelemetryClientTransportTest {
         verify(tracer).spanBuilder(A2AMethods.GET_TASK_METHOD);
         verify(spanBuilder).setAttribute(GENAI_REQUEST, "request-string");
         verify(span).setAttribute(GENAI_RESPONSE, "response-string");
-        verify(span).setStatus(StatusCode.OK);
+        verify(span, never()).setStatus(StatusCode.OK);
         verify(span).end();
     }
 
@@ -225,7 +226,7 @@ class OpenTelemetryClientTransportTest {
         verify(tracer).spanBuilder(A2AMethods.CANCEL_TASK_METHOD);
         verify(spanBuilder).setAttribute(GENAI_REQUEST, "request-string");
         verify(span).setAttribute(GENAI_RESPONSE, "response-string");
-        verify(span).setStatus(StatusCode.OK);
+        verify(span, never()).setStatus(StatusCode.OK);
         verify(span).end();
     }
 
@@ -243,7 +244,7 @@ class OpenTelemetryClientTransportTest {
         verify(tracer).spanBuilder(A2AMethods.LIST_TASK_METHOD);
         verify(spanBuilder).setAttribute(GENAI_REQUEST, "request-string");
         verify(span).setAttribute(GENAI_RESPONSE, "response-string");
-        verify(span).setStatus(StatusCode.OK);
+        verify(span, never()).setStatus(StatusCode.OK);
         verify(span).end();
     }
 
@@ -261,7 +262,7 @@ class OpenTelemetryClientTransportTest {
         verify(tracer).spanBuilder(A2AMethods.SET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD);
         verify(spanBuilder).setAttribute(GENAI_REQUEST, "request-string");
         verify(span).setAttribute(GENAI_RESPONSE, "response-string");
-        verify(span).setStatus(StatusCode.OK);
+        verify(span, never()).setStatus(StatusCode.OK);
         verify(span).end();
     }
 
@@ -279,7 +280,7 @@ class OpenTelemetryClientTransportTest {
         verify(tracer).spanBuilder(A2AMethods.GET_TASK_PUSH_NOTIFICATION_CONFIG_METHOD);
         verify(spanBuilder).setAttribute(GENAI_REQUEST, "request-string");
         verify(span).setAttribute(GENAI_RESPONSE, "response-string");
-        verify(span).setStatus(StatusCode.OK);
+        verify(span, never()).setStatus(StatusCode.OK);
         verify(span).end();
     }
 
@@ -301,7 +302,7 @@ class OpenTelemetryClientTransportTest {
         verify(spanBuilder).setSpanKind(SpanKind.CLIENT);
         verify(spanBuilder).setAttribute(GENAI_REQUEST, "request-string");
         verify(span).setAttribute(GENAI_RESPONSE, "config1,config2");
-        verify(span).setStatus(StatusCode.OK);
+        verify(span, never()).setStatus(StatusCode.OK);
         verify(span).end();
     }
 
@@ -315,7 +316,7 @@ class OpenTelemetryClientTransportTest {
 
         verify(tracer).spanBuilder(A2AMethods.DELETE_TASK_PUSH_NOTIFICATION_CONFIG_METHOD);
         verify(spanBuilder).setAttribute(GENAI_REQUEST, "request-string");
-        verify(span).setStatus(StatusCode.OK);
+        verify(span, never()).setStatus(StatusCode.OK);
         verify(span).end();
         verify(delegate).deleteTaskPushNotificationConfigurations(eq(request), any(ClientCallContext.class));
     }
@@ -333,8 +334,8 @@ class OpenTelemetryClientTransportTest {
         verify(tracer).spanBuilder(A2AMethods.SUBSCRIBE_TO_TASK_METHOD);
         verify(spanBuilder).setSpanKind(SpanKind.CLIENT);
         verify(spanBuilder).setAttribute(GENAI_REQUEST, "request-string");
-        verify(span).setStatus(StatusCode.OK);
-        verify(span).end();
+        verify(span, never()).setStatus(StatusCode.OK);
+        verify(span, never()).end();
 
         ArgumentCaptor<Consumer<StreamingEventKind>> eventConsumerCaptor = ArgumentCaptor.forClass(Consumer.class);
         ArgumentCaptor<Consumer<Throwable>> errorConsumerCaptor = ArgumentCaptor.forClass(Consumer.class);
@@ -358,7 +359,7 @@ class OpenTelemetryClientTransportTest {
         verify(tracer).spanBuilder(A2AMethods.GET_EXTENDED_AGENT_CARD_METHOD);
         verify(spanBuilder).setSpanKind(SpanKind.CLIENT);
         verify(span).setAttribute(GENAI_RESPONSE, "response-string");
-        verify(span).setStatus(StatusCode.OK);
+        verify(span, never()).setStatus(StatusCode.OK);
         verify(span).end();
     }
 
@@ -381,6 +382,17 @@ class OpenTelemetryClientTransportTest {
     void testClose() {
         transport.close();
         verify(delegate).close();
+    }
+
+    @Test
+    void sendMessageIgnoresFailureInResponseLogging() throws A2AClientException {
+        MessageSendParams request = mock(MessageSendParams.class);
+        EventKind response = mock(EventKind.class);
+        when(response.kind()).thenThrow(new IllegalStateException("invalid kind"));
+        when(delegate.sendMessage(eq(request), any(ClientCallContext.class))).thenReturn(response);
+        OpenTelemetryClientTransport withLogs = new OpenTelemetryClientTransport(delegate, tracer, null, mock(ProtocolLogEmitter.class));
+
+        assertEquals(response, withLogs.sendMessage(request, context));
     }
 
     @Test
@@ -413,7 +425,9 @@ class OpenTelemetryClientTransportTest {
         eventConsumerCaptor.getValue().accept(event);
 
         verify(tracer).spanBuilder(A2AMethods.SEND_STREAMING_MESSAGE_METHOD + STREAMING_EVENT_SUFFIX);
+        verify(eventSpanBuilder).setNoParent();
         verify(eventSpanBuilder).addLink(spanContext);
+        verify(eventSpanBuilder).setAttribute("a2a.event.kind", "message");
         verify(eventSpanBuilder).setAttribute(GENAI_STREAMING_EVENT, event.kind());
         verify(eventSpan).end();
         verify(originalConsumer).accept(event);
@@ -440,6 +454,9 @@ class OpenTelemetryClientTransportTest {
 
         verify(closingSpan).setAttribute(ERROR_TYPE, RuntimeException.class.getName());
         verify(closingSpan).setStatus(StatusCode.ERROR, "Test error");
+        verify(span).setAttribute(ERROR_TYPE, RuntimeException.class.getName());
+        verify(span).setStatus(StatusCode.ERROR, "Test error");
+        verify(span).end();
         verify(closingSpan, atLeastOnce()).end();
         verify(originalConsumer).accept(error);
     }
@@ -462,8 +479,10 @@ class OpenTelemetryClientTransportTest {
 
         terminalConsumerCaptor.getValue().accept(null);
 
-        verify(closingSpan).setStatus(StatusCode.OK);
+        verify(closingSpan, never()).setStatus(StatusCode.OK);
         verify(closingSpan).end();
+        verify(span, never()).setStatus(StatusCode.OK);
+        verify(span).end();
         verify(originalConsumer).accept(null);
     }
 

@@ -13,6 +13,7 @@ Adds distributed tracing and context propagation to A2A servers and clients usin
 - **Distributed Tracing**: Automatic span creation for all A2A protocol methods
 - **Context Propagation**: OpenTelemetry trace context propagation across async operations
 - **Request/Response Logging**: Optional extraction of request and response data into spans
+- **Protocol Logs**: Opt-in structured OpenTelemetry log records, with separately opt-in bounded and sanitized payloads
 - **Error Tracking**: Automatic error status and error type attributes on failures
 - **Metrics**: `gen_ai.client.operation.duration` histogram on the client side; `gen_ai.agent.a2a.streaming.duration` histogram for full streaming lifecycle on the server side
 
@@ -68,13 +69,14 @@ Response (with trace headers)
 
 ### Streaming Span Lifecycle
 
-Streaming methods (`message/stream` and `tasks/resubscribe`) follow a two-span model to correctly represent the full duration of a streaming response.
+For `SendStreamingMessage` and `SubscribeToTask`, the server request span ends when the handler
+returns the publisher or throws. Each event callback (`<method>-event`) and termination callback
+(`<method>-end`) starts a separate trace with a [span link](https://opentelemetry.io/docs/concepts/signals/traces/#span-links)
+to the request. Termination covers completion, error, and cancellation. The callback span is current
+while the decorator emits its log and invokes the downstream subscriber, when applicable.
 
-**Span 1 — method span** is created when the request arrives and ended as soon as the publisher is returned to the transport layer. It captures request attributes and the initial outcome (success or synchronous error).
-
-**Per-event child spans** (`<method>-event`) are created for each streaming event published via `onNext()`. Each child span carries a [link](https://opentelemetry.io/docs/concepts/signals/traces/#span-links) back to Span 1 and is made the current span during delegate execution, so any nested telemetry is correctly parented.
-
-**Span 2 — end span** (`<method>-end`) is created when the stream terminates — either on completion or error. It also carries a link to Span 1 for correlation.
+The client uses linked callback spans too. Its request span remains open until the stream ends.
+Sampling decisions for callback spans can differ from the request span's decision.
 
 <pre class="mermaid">
 sequenceDiagram
@@ -88,33 +90,33 @@ sequenceDiagram
     D->>H: onMessageSendStream(params)
     H-->>D: publisher
     D->>D: capture Span₁.context
-    D->>D: Span₁.setStatus(OK) · Span₁.end()
+    D->>D: end request span
     D-->>C: WrappedPublisher
 
     note over D: Span₁ closed immediately
 
     loop for each streaming event
-        W->>W: create child span (link→Span₁)
+        W->>W: start root span linked to Span₁
         W-->>C: onNext(event)
-        W->>W: child span.end()
+        W->>W: end event span
     end
 
     alt stream completes normally
-        W->>W: create Span₂ (SERVER, link→Span₁)
-        W->>W: Span₂.setStatus(OK) · Span₂.end()
+        W->>W: start root span linked to Span₁
         W-->>C: onComplete()
+        W->>W: end closing span
     else stream errors
-        W->>W: create Span₂ (SERVER, link→Span₁)
-        W->>W: Span₂.setStatus(ERROR) · Span₂.end()
+        W->>W: start root span linked to Span₁ and set ERROR
         W-->>C: onError(throwable)
+        W->>W: end closing span
     end
 </pre>
 
-Each per-event child span carries:
+Each event span carries:
 
 | Attribute | Value |
 |-----------|-------|
-| `gen_ai.agent.a2a.streaming-event` | Event kind identifier (`"message"`, `"task"`, `"statusUpdate"`, `"artifactUpdate"`) |
+| `a2a.event.kind`, `gen_ai.agent.a2a.streaming-event` | Event kind identifier (`"message"`, `"task"`, `"statusUpdate"`, `"artifactUpdate"`) |
 | `gen_ai.agent.a2a.task.status.state` | Task status state (for `TaskStatusUpdateEvent` and `Task` events) |
 | `gen_ai.agent.a2a.task_id` | Task identifier (when available from the event) |
 
@@ -175,7 +177,7 @@ The following attributes are automatically added to spans (defined in `A2AObserv
 | `gen_ai.agent.a2a.config_id` | Push notification config identifier (when available) |
 | `gen_ai.agent.a2a.request` | Full request parameters (only if extraction enabled) |
 | `gen_ai.agent.a2a.response` | Full response data (only if extraction enabled) |
-| `error.type` | Error message (on failures) |
+| `error.type` | A2A error code or exception class (on failures) |
 
 ### Push Notification Delivery Tracing
 
@@ -239,7 +241,7 @@ The OpenTelemetry module automatically wraps it with context propagation.
 | `gen_ai.agent.a2a.context_id` | Context identifier (when available) |
 | `gen_ai.agent.a2a.push_notification.event_kind` | The type of streaming event delivered (e.g. `TaskStatusUpdateEvent`) |
 | `gen_ai.agent.a2a.response` | Full event payload (only if extraction enabled) |
-| `error.type` | `delivery_failed` when one or more deliveries fail, or the exception message when an exception is thrown |
+| `error.type` | `delivery_failed` when one or more deliveries fail, or an A2A error code or exception class when an exception is thrown |
 
 ### Request/Response Extraction
 
@@ -254,6 +256,28 @@ Enable request and response data extraction in spans using JVM system properties
 ```
 
 > **Warning:** Extracting request/response data may expose sensitive information in traces. Use with caution in production environments.
+
+### Server Protocol Logs
+
+Server protocol logs are disabled unless the application provides a CDI bean of type
+`ProtocolLogEmitter`. The request handler records incoming message requests and subscriptions,
+outgoing responses and streaming events, and stream completion, failure, or cancellation. The push
+sender records aggregate delivery outcomes and, for the CDI-managed default HTTP sender, each
+per-destination delivery outcome without recording the destination URL or credentials.
+
+```java
+@Produces
+@Singleton
+ProtocolLogEmitter protocolLogEmitter(OpenTelemetry openTelemetry) {
+    return new ProtocolLogEmitter(openTelemetry.getLogsBridge().get("my-service"));
+}
+```
+
+This enables metadata-only records. To opt in to payload bodies, construct the emitter with a
+`ProtocolPayloadFormatter` as described under [Payload Capture and Security](#payload-capture-and-security).
+Applications must configure an OpenTelemetry logs SDK and exporter. The default request handler
+publishes authorization decisions through the same emitter. Applications that need a durable audit
+trail must configure separate storage and retention.
 
 ## Client
 
@@ -293,6 +317,36 @@ Attributes on `gen_ai.client.operation.duration`:
 | `gen_ai.system` | `a2a` |
 | `error.type` | `error` (only on failure) |
 
+### Client Protocol Logs
+
+Client protocol logs are disabled unless an OpenTelemetry `Logger` is supplied together with the
+tracer. By default, errors and failures use ERROR, authorization denials use WARN, and other events
+use DEBUG. Configure `OTEL_LOG_SEVERITY_POLICY_KEY` for per-event severity or `OTEL_LOG_SEVERITY_KEY`
+for a fixed severity. When both are set, the policy takes precedence.
+
+```java
+config.setParameters(Map.of(
+    OpenTelemetryClientTransportWrapper.OTEL_TRACER_KEY,
+        openTelemetry.getTracer("my-service"),
+    OpenTelemetryClientTransportWrapper.OTEL_LOGGER_KEY,
+        openTelemetry.getLogsBridge().get("my-service")
+));
+```
+
+Payload capture is a separate opt-in. Add `OTEL_PAYLOAD_FORMATTER_KEY` with a
+`ProtocolPayloadFormatter`:
+
+```java
+config.setParameters(Map.of(
+    OpenTelemetryClientTransportWrapper.OTEL_TRACER_KEY,
+        openTelemetry.getTracer("my-service"),
+    OpenTelemetryClientTransportWrapper.OTEL_LOGGER_KEY,
+        openTelemetry.getLogsBridge().get("my-service"),
+    OpenTelemetryClientTransportWrapper.OTEL_PAYLOAD_FORMATTER_KEY,
+        new ProtocolPayloadFormatter(ProtocolPayloadFormatter.DEFAULT_MAX_BYTES, value -> value)
+));
+```
+
 ### Context Propagation
 
 For trace context propagation across async client boundaries:
@@ -303,6 +357,70 @@ For trace context propagation across async client boundaries:
     <artifactId>a2a-java-sdk-opentelemetry-client-propagation</artifactId>
 </dependency>
 ```
+
+## Protocol Log Schema
+
+The event name is stored in the native OpenTelemetry event-name field. Every record includes
+`a2a.operation.name` and `a2a.log.direction` (`inbound` or `outbound`). Records include `a2a.event.kind`
+where applicable and task, context, message, artifact,
+notification, and task-state attributes when available. These identifiers can themselves be
+sensitive and must follow the application's logging policy. Records use the current trace and span
+context when one is available.
+
+| Event | Trigger | Direction | Kind |
+|-------|---------|-----------|------|
+| `a2a.authorization` | Server checks access for a task operation | Server inbound | `allow` or `deny` |
+| `a2a.negotiation` | Client selects an interface from the agent card and records it in `a2a.protocol.binding` | Outbound | `selected` |
+| `a2a.task.request` | Request for SendMessage, SendStreamingMessage, GetTask, ListTasks, or CancelTask | Client outbound; server inbound | Omitted |
+| `a2a.task.response` | Outcome of SendMessage, GetTask, ListTasks, or CancelTask | Client inbound; server outbound | Response kind, `success`, or `error` |
+| `a2a.operation.request` | Get or list push notification configurations, or get the extended agent card (client only) | Client outbound; server inbound | Omitted |
+| `a2a.operation.response` | Outcome of those operations | Client inbound; server outbound | `success` or `error` |
+| `a2a.task.subscription` | Client sends or server receives a stream subscription | Client outbound; server inbound | Omitted |
+| `a2a.task.state_change` | Client receives or server emits a task status update | Client inbound; server outbound | Protocol event kind |
+| `a2a.task.artifact` | Client receives or server emits an artifact update | Client inbound; server outbound | Protocol event kind |
+| `a2a.task.event` | Client receives or server emits another stream event | Client inbound; server outbound | Protocol event kind |
+| `a2a.task.stream.end` | A stream completes, fails, or is cancelled | Client inbound; server outbound | `complete`, `error`, or `cancel` |
+| `a2a.notification.subscription` | Request to create or delete a push notification configuration | Client outbound; server inbound | `requested` |
+| `a2a.notification.subscription` | Outcome of creating or deleting a push notification configuration | Client inbound; server outbound | `created`, `deleted`, or `error` |
+| `a2a.notification.delivery` | A push sender invocation completes | Server outbound | `success`, `failure`, or `error` |
+| `a2a.notification.delivery.attempt` | One configured notification delivery finishes or is rejected before sending | Server outbound | `success` or `failure` |
+
+Successful `ListTasks` responses include `a2a.task.list.count`, the number of tasks in the returned
+page. The records omit task contents and page tokens. Operation and stream failures include the
+same stable `error.type` as the associated span, typically an A2A error code or an exception class
+name. Failure records omit exception messages and payloads. A client-side failure during a call
+uses the response direction even if the remote agent never returned a response.
+
+Client and server instrumentation produce separate records for their respective perspectives.
+JSON-RPC, HTTP+JSON (including SSE), and gRPC share the same client transport and server request
+handler logging paths.
+
+### Authorization Audit Records
+
+`a2a.authorization` records the default request handler's operation-level permission decisions.
+`a2a.operation.name` contains the `TaskOperation`, `a2a.authorization.check` identifies the
+`READ`, `WRITE`, `CREATE`, or `PREFLIGHT_READ` check, and `a2a.task.id` is present for checks on a
+specific task. An `allow` applies to that permission check. The request can still fail a later
+check or task lookup. A `deny` includes `error.type=authorization_denied`. Custom handlers can publish
+a CDI `TaskAuthorizationDecision` event or call the emitter at their own permission checks.
+
+Records carry no caller identity. Add the principal through a log processor if your audit policy
+requires it, and treat the result as personal data.
+
+### Payload Capture and Security
+
+Payload capture is disabled by default even when protocol logging is enabled. When a
+`ProtocolPayloadFormatter` is configured, it creates a bounded projection before serialization,
+masks common secret field names and bearer or query-string credentials, omits file content and
+unknown object types, and then applies the caller's string sanitizer. The default limit is 4096 UTF-8
+bytes. Truncated output ends in ` [truncated]` and is plain text rather than guaranteed-valid JSON;
+attributes report truncation and, when known, the projected size.
+
+No general-purpose sanitizer can identify every secret in arbitrary text. Use an
+application-specific sanitizer, review representative data, and apply access and retention controls
+before enabling payload capture. If sanitization fails or returns `null`, the payload is omitted.
+The request/response span-extraction system properties are independent and are not sanitized by the
+protocol-log formatter.
 
 ## Troubleshooting
 
