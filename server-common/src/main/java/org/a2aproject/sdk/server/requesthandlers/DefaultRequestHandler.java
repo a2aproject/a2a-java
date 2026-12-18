@@ -1683,7 +1683,7 @@ public class DefaultRequestHandler implements RequestHandler {
 
         if (task != null) {
             LOGGER.debug("Found task updating with message {}", params.message());
-            task = taskManager.updateWithMessage(params.message(), task);
+            task = appendMessage(taskManager, params.message(), task.id());
 
             if (shouldAddPushInfo(params)) {
                 LOGGER.debug("Adding push info");
@@ -1739,6 +1739,33 @@ public class DefaultRequestHandler implements RequestHandler {
         }
     }
 
+    /**
+     * Appends a client message to an existing task's history and saves the task.
+     * <p>
+     * The task is read again, checked and saved between the events that {@link MainEventBusProcessor}
+     * persists, so the save cannot write back a state the bus has moved past (a final state, an artifact).
+     * A task that reached a final state since {@link #authorizeTaskAccess} read it is refused here.
+     * </p>
+     */
+    private Task appendMessage(TaskManager taskManager, Message message, String taskId) throws A2AError {
+        return mainEventBusProcessor.runBetweenEvents(() -> {
+            Task latest = taskStore.get(taskId);
+            if (latest == null) {
+                throw new TaskNotFoundError();
+            }
+            checkNotFinal(latest);
+            return taskManager.updateWithMessage(message, latest);
+        });
+    }
+
+    private static void checkNotFinal(Task task) throws UnsupportedOperationError {
+        if (task.status().state().isFinal()) {
+            throw new UnsupportedOperationError(null, String.format(
+                    "Cannot send message to task %s: task is in terminal state %s and cannot accept further messages",
+                    task.id(), task.status().state()), null);
+        }
+    }
+
     private @Nullable Task authorizeTaskAccess(MessageSendParams params, ServerCallContext context) throws A2AError {
         String requestedTaskId = params.message().taskId();
         if (requestedTaskId == null) {
@@ -1767,11 +1794,7 @@ public class DefaultRequestHandler implements RequestHandler {
                     task.id(), task.contextId(), messageContextId));
         }
 
-        if (task.status().state().isFinal()) {
-            throw new UnsupportedOperationError(null, String.format(
-                    "Cannot send message to task %s: task is in terminal state %s and cannot accept further messages",
-                    task.id(), task.status().state()), null);
-        }
+        checkNotFinal(task);
 
         return task;
     }
