@@ -195,12 +195,34 @@ public final class A2AHttpClientFactory {
     /**
      * The HTTP client returned by a provider and its lifecycle ownership.
      *
+     * <p>Closing a selection closes its client when the selection owns it and the client is
+     * {@link AutoCloseable}, and does nothing otherwise. Code that needs a client for a single
+     * request can use a selection in a try-with-resources statement.
+     *
      * @param client selected client
      * @param owned whether the caller may close the client
      */
-    public record ClientSelection(A2AHttpClient client, boolean owned) {
+    public record ClientSelection(A2AHttpClient client, boolean owned) implements AutoCloseable {
         public ClientSelection {
             Assert.checkNotNullParam("client", client);
+        }
+
+        /**
+         * Closes the client if this selection owns it and the client can be closed.
+         *
+         * @throws IllegalStateException if the client fails to close with a checked exception
+         */
+        @Override
+        public void close() {
+            if (owned && client instanceof AutoCloseable closeable) {
+                try {
+                    closeable.close();
+                } catch (RuntimeException e) {
+                    throw e;
+                } catch (Exception e) {
+                    throw new IllegalStateException("Failed to close HTTP client", e);
+                }
+            }
         }
     }
 

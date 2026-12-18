@@ -3,6 +3,7 @@ package org.a2aproject.sdk.compat03.client.http;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -11,6 +12,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 
 import org.a2aproject.sdk.client.http.A2AHttpClient;
+import org.a2aproject.sdk.client.http.A2AHttpClientFactory.ClientSelection;
 import org.a2aproject.sdk.client.http.A2AHttpResponse;
 import org.a2aproject.sdk.client.http.ServerSentEvent;
 import org.a2aproject.sdk.compat03.json.JsonUtil_v0_3;
@@ -180,6 +182,63 @@ public class A2ACardResolver_v0_3_Test {
             msg = expected.getMessage();
         }
         assertTrue(msg.contains("503"));
+    }
+
+    @Test
+    public void testGetAgentCardWithoutClientClosesTheClientItTook() throws Exception {
+        CloseableTestHttpClient client = new CloseableTestHttpClient();
+        client.body = JsonMessages_v0_3.AGENT_CARD;
+        A2ACardResolver_v0_3 resolver = new A2ACardResolver_v0_3("http://example.com/",
+                () -> new ClientSelection(client, true));
+
+        AgentCard_v0_3 card = resolver.getAgentCard();
+
+        assertEquals(JsonUtil_v0_3.fromJson(JsonMessages_v0_3.AGENT_CARD, AgentCard_v0_3.class).name(), card.name());
+        assertEquals(1, client.closeCount);
+    }
+
+    @Test
+    public void testGetAgentCardWithoutClientClosesTheClientWhenTheRequestFails() throws Exception {
+        CloseableTestHttpClient client = new CloseableTestHttpClient();
+        client.status = 503;
+        A2ACardResolver_v0_3 resolver = new A2ACardResolver_v0_3("http://example.com/",
+                () -> new ClientSelection(client, true));
+
+        assertThrows(A2AClientError_v0_3.class, resolver::getAgentCard);
+
+        assertEquals(1, client.closeCount);
+    }
+
+    @Test
+    public void testGetAgentCardWithoutClientLeavesAClientItDoesNotOwnOpen() throws Exception {
+        CloseableTestHttpClient shared = new CloseableTestHttpClient();
+        shared.body = JsonMessages_v0_3.AGENT_CARD;
+        A2ACardResolver_v0_3 resolver = new A2ACardResolver_v0_3("http://example.com/",
+                () -> new ClientSelection(shared, false));
+
+        resolver.getAgentCard();
+
+        assertEquals(0, shared.closeCount);
+    }
+
+    @Test
+    public void testGetAgentCardWithSuppliedClientDoesNotCloseIt() throws Exception {
+        CloseableTestHttpClient supplied = new CloseableTestHttpClient();
+        supplied.body = JsonMessages_v0_3.AGENT_CARD;
+        A2ACardResolver_v0_3 resolver = new A2ACardResolver_v0_3(supplied, "http://example.com/");
+
+        resolver.getAgentCard();
+
+        assertEquals(0, supplied.closeCount);
+    }
+
+    private static class CloseableTestHttpClient extends TestHttpClient implements AutoCloseable {
+        int closeCount;
+
+        @Override
+        public void close() {
+            closeCount++;
+        }
     }
 
     private static class TestHttpClient implements A2AHttpClient {

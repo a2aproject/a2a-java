@@ -4,9 +4,11 @@ import java.io.IOException;
 import java.net.URISyntaxException;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.Supplier;
 
 import static org.a2aproject.sdk.util.Assert.checkNotNullParam;
 
+import org.a2aproject.sdk.client.http.A2AHttpClientFactory.ClientSelection;
 import org.a2aproject.sdk.grpc.utils.JSONRPCUtils;
 import org.a2aproject.sdk.grpc.utils.ProtoUtils;
 import org.a2aproject.sdk.jsonrpc.common.json.JsonProcessingException;
@@ -81,15 +83,16 @@ public class A2ACardResolver {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(A2ACardResolver.class);
 
-    private final A2AHttpClient httpClient;
+    private final @Nullable A2AHttpClient httpClient;
+    private final Supplier<ClientSelection> defaultClientFactory;
     private final String cardUrl;
     private final @Nullable String fallbackUrl;
     private final @Nullable Map<String, String> authHeaders;
 
-    private A2ACardResolver(A2AHttpClient httpClient, String baseUrl, @Nullable String tenant, @Nullable String agentCardPath, @Nullable Map<String, String> authHeaders) throws A2AClientError {
-        checkNotNullParam("httpClient", httpClient);
+    private A2ACardResolver(@Nullable A2AHttpClient httpClient, Supplier<ClientSelection> defaultClientFactory, String baseUrl, @Nullable String tenant, @Nullable String agentCardPath, @Nullable Map<String, String> authHeaders) throws A2AClientError {
         checkNotNullParam("baseUrl", baseUrl);
         this.httpClient = httpClient;
+        this.defaultClientFactory = defaultClientFactory;
         try {
             // Strip any well-known suffix from baseUrl so that a full card URL like
             // https://host/.well-known/agent-card.json doesn't produce a malformed path.
@@ -119,6 +122,8 @@ public class A2ACardResolver {
     public static class Builder {
 
         private @Nullable A2AHttpClient httpClient;
+        private Supplier<ClientSelection> defaultClientFactory =
+                () -> A2AHttpClientFactory.createWithOwnership(A2AHttpClientConfiguration.DEFAULT);
         private @Nullable String baseUrl;
         private @Nullable String tenant;
         private @Nullable String agentCardPath;
@@ -128,14 +133,22 @@ public class A2ACardResolver {
         }
 
         /**
-         * Sets the HTTP client to use for fetching agent cards.
-         * If not called, a default client is created via {@link A2AHttpClientFactory#create()}.
+         * Sets the HTTP client to use for fetching agent cards. The resolver never closes it.
+         * If not called, each {@link A2ACardResolver#getAgentCard()} call takes a client from
+         * {@link A2AHttpClientFactory} and closes it afterwards, unless its provider keeps the
+         * ownership of the client.
          *
          * @param httpClient the HTTP client to use
          * @return this builder
          */
         public Builder httpClient(A2AHttpClient httpClient) {
             this.httpClient = httpClient;
+            return this;
+        }
+
+        /** Replaces the factory that supplies a client when none was set. */
+        Builder defaultClientFactory(Supplier<ClientSelection> defaultClientFactory) {
+            this.defaultClientFactory = defaultClientFactory;
             return this;
         }
 
@@ -209,13 +222,10 @@ public class A2ACardResolver {
          * @throws IllegalArgumentException if baseUrl is null
          */
         public A2ACardResolver build() throws A2AClientError {
-            A2AHttpClient client = httpClient != null
-                    ? httpClient
-                    : A2AHttpClientFactory.create(A2AHttpClientConfiguration.DEFAULT);
             if (baseUrl == null) {
                 throw new IllegalArgumentException("baseUrl must not be null");
             }
-            return new A2ACardResolver(client, baseUrl, tenant, agentCardPath, authHeaders);
+            return new A2ACardResolver(httpClient, defaultClientFactory, baseUrl, tenant, agentCardPath, authHeaders);
         }
     }
 
@@ -235,14 +245,24 @@ public class A2ACardResolver {
      * against the AgentCard schema
      */
     public AgentCard getAgentCard() throws A2AClientError, A2AClientJSONError {
+        if (httpClient != null) {
+            return getAgentCard(httpClient);
+        }
+        // No client was supplied, so this request gets its own and releases it afterwards.
+        try (ClientSelection selection = defaultClientFactory.get()) {
+            return getAgentCard(selection.client());
+        }
+    }
+
+    private AgentCard getAgentCard(A2AHttpClient client) throws A2AClientError, A2AClientJSONError {
         LOGGER.debug("Fetching agent card from URL: {}", cardUrl);
         try {
-            return fetchAgentCard(cardUrl);
+            return fetchAgentCard(client, cardUrl);
         } catch (A2AClientHTTPError e) {
             if (fallbackUrl != null && e.getCode() == 404) {
                 LOGGER.debug("Failed to fetch agent card from {} (status {}); retrying with provided URL: {}", cardUrl, e.getCode(), fallbackUrl);
                 try {
-                    return fetchAgentCard(fallbackUrl);
+                    return fetchAgentCard(client, fallbackUrl);
                 } catch (A2AClientError fallbackEx) {
                     fallbackEx.addSuppressed(e);
                     throw fallbackEx;
@@ -285,8 +305,8 @@ public class A2ACardResolver {
         return normA.equals(normB);
     }
 
-    private AgentCard fetchAgentCard(String url) throws A2AClientError, A2AClientJSONError {
-        A2AHttpClient.GetBuilder builder = httpClient.createGet()
+    private AgentCard fetchAgentCard(A2AHttpClient client, String url) throws A2AClientError, A2AClientJSONError {
+        A2AHttpClient.GetBuilder builder = client.createGet()
                 .url(url)
                 .followRedirects(true)
                 .addHeader("Content-Type", "application/json");

@@ -5,7 +5,9 @@ import java.util.List;
 import java.util.Map;
 
 import org.a2aproject.sdk.client.http.A2AHttpClient;
+import org.a2aproject.sdk.client.http.A2AHttpClientConfiguration;
 import org.a2aproject.sdk.client.http.A2AHttpClientFactory;
+import org.a2aproject.sdk.client.http.A2AHttpClientFactory.ClientSelection;
 import org.a2aproject.sdk.compat03.client.http.A2ACardResolver_v0_3;
 import org.a2aproject.sdk.compat03.spec.A2AClientError_v0_3;
 import org.a2aproject.sdk.compat03.spec.A2AClientJSONError_v0_3;
@@ -138,7 +140,7 @@ public class A2A_v0_3 {
      * @throws A2AClientJSONError_v0_3 If the response body cannot be decoded as JSON or validated against the AgentCard schema
      */
     public static AgentCard_v0_3 getAgentCard(String agentUrl) throws A2AClientError_v0_3, A2AClientJSONError_v0_3 {
-        return getAgentCard(A2AHttpClientFactory.create(), agentUrl);
+        return getAgentCard(agentUrl, null, null);
     }
 
     /**
@@ -166,7 +168,10 @@ public class A2A_v0_3 {
      * @throws A2AClientJSONError_v0_3 If the response body cannot be decoded as JSON or validated against the AgentCard schema
      */
     public static AgentCard_v0_3 getAgentCard(String agentUrl, String relativeCardPath, Map<String, String> authHeaders) throws A2AClientError_v0_3, A2AClientJSONError_v0_3 {
-        return getAgentCard(A2AHttpClientFactory.create(), agentUrl, relativeCardPath, authHeaders);
+        // The client is only needed for this request, so it is released afterwards.
+        try (ClientSelection selection = A2AHttpClientFactory.createWithOwnership(A2AHttpClientConfiguration.DEFAULT)) {
+            return getAgentCard(selection.client(), agentUrl, relativeCardPath, authHeaders);
+        }
     }
 
     /**

@@ -1,17 +1,21 @@
 package org.a2aproject.sdk.client.http;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockserver.model.HttpRequest.request;
 import static org.mockserver.model.HttpResponse.response;
 
+import java.io.IOException;
 import java.net.URI;
 import java.util.List;
 import java.util.Set;
 
+import org.a2aproject.sdk.client.http.A2AHttpClientFactory.ClientSelection;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockserver.integration.ClientAndServer;
@@ -170,5 +174,53 @@ public class A2AHttpClientFactoryTest {
 
         A2AHttpClient.DeleteBuilder deleteBuilder = client.createDelete();
         assertNotNull(deleteBuilder, "Should be able to create DELETE builder");
+    }
+
+    @Test
+    public void closingAnOwnedSelectionClosesItsClient() {
+        PendingSseHttpClient client = new PendingSseHttpClient();
+
+        new ClientSelection(client, true).close();
+
+        assertEquals(1, client.closeCount());
+    }
+
+    @Test
+    public void closingASelectionThatDoesNotOwnItsClientLeavesItOpen() {
+        PendingSseHttpClient client = new PendingSseHttpClient();
+
+        new ClientSelection(client, false).close();
+
+        assertEquals(0, client.closeCount());
+    }
+
+    @Test
+    public void closingASelectionWhoseClientCannotBeClosedDoesNothing() {
+        ClientSelection selection = new ClientSelection(new JdkA2AHttpClient(), true);
+
+        assertDoesNotThrow(selection::close);
+    }
+
+    @Test
+    public void closingASelectionReportsACheckedCloseFailure() {
+        IOException failure = new IOException("close failed");
+        ClientSelection selection = new ClientSelection(new FailingCloseHttpClient(failure), true);
+
+        IllegalStateException thrown = assertThrows(IllegalStateException.class, selection::close);
+
+        assertSame(failure, thrown.getCause());
+    }
+
+    private static final class FailingCloseHttpClient extends JdkA2AHttpClient implements AutoCloseable {
+        private final IOException failure;
+
+        FailingCloseHttpClient(IOException failure) {
+            this.failure = failure;
+        }
+
+        @Override
+        public void close() throws IOException {
+            throw failure;
+        }
     }
 }

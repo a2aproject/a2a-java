@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
+import org.a2aproject.sdk.client.http.A2AHttpClientFactory.ClientSelection;
 import org.a2aproject.sdk.grpc.utils.JSONRPCUtils;
 import org.a2aproject.sdk.grpc.utils.ProtoUtils;
 import org.a2aproject.sdk.jsonrpc.common.json.JsonProcessingException;
@@ -473,6 +474,88 @@ public class A2ACardResolverTest {
     }
 
     // -------------------------------------------------------------------------
+    // Lifecycle of a client the resolver takes for itself
+    // -------------------------------------------------------------------------
+
+    @Test
+    public void testGetAgentCard_withoutClient_closesTheClientItTook() throws Exception {
+        CloseableTestHttpClient client = createCloseableTestClient();
+        A2ACardResolver resolver = A2ACardResolver.builder()
+                .defaultClientFactory(() -> new ClientSelection(client, true))
+                .baseUrl("http://example.com")
+                .build();
+
+        AgentCard card = resolver.getAgentCard();
+
+        assertEquals("GeoSpatial Route Planner Agent", card.name());
+        assertEquals(1, client.closeCount);
+    }
+
+    @Test
+    public void testGetAgentCard_withoutClient_closesTheClientWhenTheRequestFails() throws Exception {
+        CloseableTestHttpClient client = createCloseableTestClient();
+        client.status = 500;
+        A2ACardResolver resolver = A2ACardResolver.builder()
+                .defaultClientFactory(() -> new ClientSelection(client, true))
+                .baseUrl("http://example.com")
+                .build();
+
+        assertThrows(A2AClientHTTPError.class, resolver::getAgentCard);
+
+        assertEquals(1, client.closeCount);
+    }
+
+    @Test
+    public void testGetAgentCard_withoutClient_takesAClientForEachRequest() throws Exception {
+        List<CloseableTestHttpClient> taken = new ArrayList<>();
+        A2ACardResolver resolver = A2ACardResolver.builder()
+                .defaultClientFactory(() -> {
+                    CloseableTestHttpClient client = createCloseableTestClient();
+                    taken.add(client);
+                    return new ClientSelection(client, true);
+                })
+                .baseUrl("http://example.com")
+                .build();
+        assertTrue(taken.isEmpty(), "no client is needed before the first request");
+
+        resolver.getAgentCard();
+        resolver.getAgentCard();
+
+        assertEquals(2, taken.size());
+        assertEquals(1, taken.get(0).closeCount);
+        assertEquals(1, taken.get(1).closeCount);
+    }
+
+    @Test
+    public void testGetAgentCard_withoutClient_leavesAClientItDoesNotOwnOpen() throws Exception {
+        CloseableTestHttpClient shared = createCloseableTestClient();
+        A2ACardResolver resolver = A2ACardResolver.builder()
+                .defaultClientFactory(() -> new ClientSelection(shared, false))
+                .baseUrl("http://example.com")
+                .build();
+
+        resolver.getAgentCard();
+
+        assertEquals(0, shared.closeCount);
+    }
+
+    @Test
+    public void testGetAgentCard_withSuppliedClient_doesNotCloseIt() throws Exception {
+        CloseableTestHttpClient supplied = createCloseableTestClient();
+        A2ACardResolver resolver = A2ACardResolver.builder()
+                .httpClient(supplied)
+                .defaultClientFactory(() -> {
+                    throw new AssertionError("the supplied client must be used");
+                })
+                .baseUrl("http://example.com")
+                .build();
+
+        resolver.getAgentCard();
+
+        assertEquals(0, supplied.closeCount);
+    }
+
+    // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 
@@ -484,6 +567,21 @@ public class A2ACardResolverTest {
 
     private String printAgentCard(AgentCard agentCard) throws InvalidProtocolBufferException {
         return JsonFormat.printer().print(ProtoUtils.ToProto.agentCard(agentCard));
+    }
+
+    private CloseableTestHttpClient createCloseableTestClient() {
+        CloseableTestHttpClient client = new CloseableTestHttpClient();
+        client.body = JsonMessages.AGENT_CARD;
+        return client;
+    }
+
+    private static class CloseableTestHttpClient extends TestHttpClient implements AutoCloseable {
+        int closeCount;
+
+        @Override
+        public void close() {
+            closeCount++;
+        }
     }
 
     private static class TestHttpClient implements A2AHttpClient {
