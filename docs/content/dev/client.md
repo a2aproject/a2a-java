@@ -255,7 +255,7 @@ try (VertxA2AHttpClient httpClient = new VertxA2AHttpClient()) {
 
 When the SDK manages credentials, the final `Host` must match the authority approved for the
 endpoint. To use a different virtual host, configure an explicit `HttpTargetBinding` and add
-`Host` to the request. See [HTTP credential destinations](security.md#credential-destinations-for-http-transports).
+`Host` to the request. See [HTTP credential destinations](security#credential-destinations-for-http-transports).
 
 ### REST with a Custom HTTP Client
 
