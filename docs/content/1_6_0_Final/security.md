@@ -432,6 +432,19 @@ interceptor for header changes. The v0.3 protocol has no request tenant.
 Task and push-notification IDs used in REST paths are encoded as UTF-8 path segments.
 Separators, dot segments, and encoded dot sequences are rejected to avoid ambiguous routing.
 
+## Push Notification URL Validation
+
+On the server, `DefaultPushNotificationUrlValidator` checks every push notification URL before delivery.
+By default it accepts only `https` URLs and rejects hosts that resolve to private, loopback, link-local,
+shared, unique-local or multicast addresses, including IPv6 addresses that embed such an IPv4 address.
+Push notification requests do not follow redirects. To disable push notifications entirely, set
+`a2a.push-notification.enabled=false`.
+
+If the deployment uses a network-specific NAT64 prefix, list it in
+`a2a.push-notification.url.nat64-prefixes`. Validation happens before the connection is opened, so
+DNS rebinding remains possible; block outbound traffic to internal ranges at the network level as well.
+See [Push Notifications](configuration#push-notifications) for all settings.
+
 ## Reporting Security Issues
 
-If you discover a security vulnerability in the A2A Java SDK, please report it according to the guidelines in [SECURITY.md](https://github.com/a2a-protocol/a2a-java/blob/main/SECURITY.md).
+If you discover a security vulnerability in the A2A Java SDK, please report it according to the guidelines in [SECURITY.md](https://github.com/a2aproject/a2a-java/blob/main/SECURITY.md).
