@@ -924,12 +924,26 @@ public class DefaultRequestHandler implements RequestHandler {
                 LOGGER.debug("DefaultRequestHandler: Entering blocking fire-and-forget handling for task {}", taskId.get());
 
                 try {
-                    // Step 1: Wait for agent to finish (with configurable timeout)
+                    // Step 1: Wait for agent to finish (with configurable timeout), or for the task to
+                    // reach AUTH_REQUIRED. The first event only decides requiresImmediateReturn above, but
+                    // an agent usually reports AUTH_REQUIRED later (after WORKING, say) and then keeps
+                    // running until the client completes the out-of-band authorization, which the client
+                    // cannot start before it receives this response.
                     boolean agentCompleted = true;
+                    boolean authRequiredWhileRunning = false;
                     if (agentFuture != null) {
                         try {
-                            agentFuture.get(agentCompletionTimeoutSeconds, SECONDS);
-                            LOGGER.debug("DefaultRequestHandler: Step 1 - Agent completed for task {}", taskId.get());
+                            CompletableFuture.anyOf(agentFuture, etai.authRequiredFuture())
+                                    .get(agentCompletionTimeoutSeconds, SECONDS);
+                            if (agentFuture.isDone()) {
+                                agentFuture.get();
+                                LOGGER.debug("DefaultRequestHandler: Step 1 - Agent completed for task {}", taskId.get());
+                            } else {
+                                agentCompleted = false;
+                                authRequiredWhileRunning = true;
+                                LOGGER.debug("DefaultRequestHandler: Step 1 - Task {} requires auth; agent continues in background",
+                                    taskId.get());
+                            }
                         } catch (java.util.concurrent.TimeoutException e) {
                             // Agent still running after timeout - that's fine, events already being processed
                             agentCompleted = false;
@@ -941,11 +955,15 @@ public class DefaultRequestHandler implements RequestHandler {
                     // Step 2: Close the queue to signal consumption can complete
                     // For fire-and-forget tasks, there's no final event, so we need to close the queue
                     // This allows EventConsumer.consumeAll() to exit
-                    queue.close(false, false);  // graceful close, don't notify parent yet
-                    LOGGER.debug("DefaultRequestHandler: Step 2 - Closed queue for task {} to allow consumption completion", taskId.get());
+                    // Skipped (with Step 3) when the task requires auth: as for requiresImmediateReturn, the
+                    // agent keeps running and its later events must still reach the queue's consumers.
+                    if (!authRequiredWhileRunning) {
+                        queue.close(false, false);  // graceful close, don't notify parent yet
+                        LOGGER.debug("DefaultRequestHandler: Step 2 - Closed queue for task {} to allow consumption completion", taskId.get());
+                    }
 
                     // Step 3: Wait for consumption to complete (now that queue is closed)
-                    if (etai.consumptionFuture() != null) {
+                    if (!authRequiredWhileRunning && etai.consumptionFuture() != null) {
                         etai.consumptionFuture().get(consumptionCompletionTimeoutSeconds, SECONDS);
                         LOGGER.debug("DefaultRequestHandler: Step 3 - Consumption completed for task {}", taskId.get());
                     }
