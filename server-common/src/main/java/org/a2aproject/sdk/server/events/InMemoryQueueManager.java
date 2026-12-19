@@ -108,7 +108,9 @@ public class InMemoryQueueManager implements QueueManager {
             boolean isFinalized = (taskStateProvider != null) && taskStateProvider.isTaskFinalized(taskId);
             if (isFinalized) {
                 LOGGER.debug("Removing closed queue {} for finalized task {}", System.identityHashCode(existing), taskId);
-                queues.remove(taskId);
+                // Remove only the closed queue: another subscriber may already have replaced it
+                // with a live queue, which putIfAbsent below then returns
+                queues.remove(taskId, existing);
                 existing = null;
             } else {
                 LOGGER.debug("Queue {} for task {} is closed but task not finalized - keeping for late-arriving events",

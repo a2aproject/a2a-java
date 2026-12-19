@@ -13,11 +13,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
 
 import org.a2aproject.sdk.server.tasks.InMemoryTaskStore;
 import org.a2aproject.sdk.server.tasks.MockTaskStateProvider;
 import org.a2aproject.sdk.server.tasks.PushNotificationSender;
+import org.a2aproject.sdk.server.tasks.TaskStateProvider;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -250,6 +253,40 @@ public class InMemoryQueueManagerTest {
         // All ChildQueues should be distinct instances
         long distinctCount = results.stream().distinct().count();
         assertEquals(results.size(), distinctCount, "All ChildQueues should be distinct instances");
+    }
+
+    @Test
+    public void testCreateOrTapDoesNotRemoveAQueueAnotherSubscriberJustCreated() {
+        String taskId = "replaced_queue_task";
+        AtomicReference<InMemoryQueueManager> manager = new AtomicReference<>();
+        AtomicBoolean secondSubscriberRan = new AtomicBoolean();
+        TaskStateProvider finalizedTask = new TaskStateProvider() {
+            @Override
+            public boolean isTaskActive(String id) {
+                return false;
+            }
+
+            @Override
+            public boolean isTaskFinalized(String id) {
+                // The first subscriber has found the closed queue and is about to replace it.
+                // Let a second subscriber replace it first and tap the new queue.
+                if (secondSubscriberRan.compareAndSet(false, true)) {
+                    CompletableFuture.runAsync(() -> manager.get().createOrTap(taskId)).join();
+                }
+                return true;
+            }
+        };
+        manager.set(new InMemoryQueueManager(finalizedTask, mainEventBus));
+        EventQueue closedQueue = EventQueueUtil.getEventQueueBuilder(mainEventBus).build();
+        manager.get().add(taskId, closedQueue);
+        closedQueue.close();
+
+        manager.get().createOrTap(taskId);
+
+        assertTrue(secondSubscriberRan.get());
+        // Both subscribers must be tapped from the queue the manager now holds,
+        // otherwise the second one waits on a queue that no longer receives events.
+        assertEquals(2, manager.get().getActiveChildQueueCount(taskId));
     }
 
     @Test
