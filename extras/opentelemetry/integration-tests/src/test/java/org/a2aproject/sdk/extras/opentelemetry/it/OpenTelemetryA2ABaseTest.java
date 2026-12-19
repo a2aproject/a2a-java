@@ -269,6 +269,25 @@ abstract class OpenTelemetryA2ABaseTest extends BaseTest {
     }
 
     @Test
+    void testAgentEnrichesBlockingSendMessageSpan() throws Exception {
+        Message message = Message.builder()
+                .role(Message.Role.ROLE_USER)
+                .parts(List.of(new TextPart("hello")))
+                .messageId("enrichment-msg-1")
+                .build();
+        client.sendMessage(new MessageSendParams(message, null, null, ""), List.of(), null, null);
+
+        await().atMost(10, SECONDS).untilAsserted(() -> {
+            Map<String, Object> requestSpan = getSpans().stream()
+                    .filter(span -> A2AMethods.SEND_MESSAGE_METHOD.equals(span.get("name")))
+                    .filter(span -> SpanKind.SERVER.name().equals(span.get("kind")))
+                    .filter(span -> message.messageId().equals(span.get("attr_gen_ai.agent.a2a.message_id")))
+                    .findFirst().orElseThrow(() -> new AssertionError("Missing SendMessage span"));
+            assertEquals("echo", requestSpan.get("attr_app.task.type"));
+        });
+    }
+
+    @Test
     void testSendMessageStreamCreatesClosingSpan() throws Exception {
         reset();
         given().get("/reset-metrics").then().statusCode(HTTP_OK);

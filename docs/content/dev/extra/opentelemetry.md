@@ -66,6 +66,16 @@ Async agent execution (maintains trace context)
 Response (with trace headers)
 ```
 
+### Add application attributes to a blocking SendMessage span
+
+On the Quarkus reference server, the managed executor propagates the request span into `AgentExecutor.execute`. For a blocking `SendMessage`, you can add a business attribute before emitting the final response:
+
+```java
+Span.current().setAttribute("app.task.type", "echo");
+```
+
+Use `io.opentelemetry.api.trace.Span` and an application-specific key for values such as the task category. Set the attribute before opening a child span if it belongs on the protocol span. With a custom executor, propagate the OpenTelemetry context to the agent thread. For work that continues after the request span ends (for example, after a streaming publisher is returned), record later attributes on a span for that work.
+
 ### Streaming Span Lifecycle
 
 Streaming methods (`message/stream` and `tasks/resubscribe`) follow a two-span model to correctly represent the full duration of a streaming response.
