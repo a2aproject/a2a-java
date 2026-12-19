@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -475,5 +476,81 @@ public class SSEEventListenerTest {
         listener.onMessage(new ServerSentEvent(invalidJson), null);
 
         // No exception thrown means test passes
+    }
+
+    @Test
+    public void testOnCancelSignalsCancellationException() {
+        AtomicInteger calls = new AtomicInteger();
+        AtomicReference<Throwable> receivedError = new AtomicReference<>();
+        SSEEventListener listener = new SSEEventListener(
+                event -> {},
+                error -> {
+                    calls.incrementAndGet();
+                    receivedError.set(error);
+                }
+        );
+
+        listener.onCancel();
+
+        assertEquals(1, calls.get());
+        assertInstanceOf(CancellationException.class, receivedError.get());
+    }
+
+    @Test
+    public void testOnCancelThenOnCompleteSignalsOnlyOnce() {
+        AtomicInteger calls = new AtomicInteger();
+        AtomicReference<Throwable> receivedError = new AtomicReference<>();
+        SSEEventListener listener = new SSEEventListener(
+                event -> {},
+                error -> {
+                    calls.incrementAndGet();
+                    receivedError.set(error);
+                }
+        );
+
+        listener.onCancel();
+        listener.onComplete();
+
+        assertEquals(1, calls.get());
+        assertInstanceOf(CancellationException.class, receivedError.get());
+    }
+
+    @Test
+    public void testOnCompleteThenOnCancelSignalsOnlyOnce() {
+        AtomicInteger calls = new AtomicInteger();
+        AtomicReference<Throwable> receivedError = new AtomicReference<>(new RuntimeException("unset"));
+        SSEEventListener listener = new SSEEventListener(
+                event -> {},
+                error -> {
+                    calls.incrementAndGet();
+                    receivedError.set(error);
+                }
+        );
+
+        listener.onComplete();
+        listener.onCancel();
+
+        assertEquals(1, calls.get());
+        assertNull(receivedError.get());
+    }
+
+    @Test
+    public void testOnCancelThenOnErrorSignalsOnlyOnce() {
+        AtomicInteger calls = new AtomicInteger();
+        AtomicReference<Throwable> receivedError = new AtomicReference<>();
+        IllegalStateException laterError = new IllegalStateException("late");
+        SSEEventListener listener = new SSEEventListener(
+                event -> {},
+                error -> {
+                    calls.incrementAndGet();
+                    receivedError.set(error);
+                }
+        );
+
+        listener.onCancel();
+        listener.onError(laterError, null);
+
+        assertEquals(1, calls.get());
+        assertInstanceOf(CancellationException.class, receivedError.get());
     }
 }
