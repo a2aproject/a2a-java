@@ -51,7 +51,9 @@ public class ServerCallContext {
         this.state = new ConcurrentHashMap<>();
         this.state.putAll(state);
         this.requestedExtensions = new HashSet<>(requestedExtensions);
-        this.activatedExtensions = new HashSet<>(); // Always starts empty, populated later by application code
+        // Always starts empty, populated later by application code. Concurrent because the agent
+        // activates extensions on its own thread while the transport reads them for the response.
+        this.activatedExtensions = ConcurrentHashMap.newKeySet();
         this.requestedProtocolVersion = requestedProtocolVersion;
     }
 
@@ -94,6 +96,15 @@ public class ServerCallContext {
         return new HashSet<>(activatedExtensions);
     }
 
+    /**
+     * Marks an extension as activated for this request.
+     *
+     * <p>The JSON-RPC and REST transports return the activated extensions in the {@code A2A-Extensions}
+     * response header. A streaming response sends its headers with the first event, so activate extensions
+     * before emitting it: later activations are not returned to the client.
+     *
+     * @param extensionUri the URI of the extension
+     */
     public void activateExtension(String extensionUri) {
         activatedExtensions.add(extensionUri);
     }

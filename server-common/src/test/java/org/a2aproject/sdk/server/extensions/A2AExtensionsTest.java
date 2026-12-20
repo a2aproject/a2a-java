@@ -7,8 +7,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
+import org.a2aproject.sdk.server.ServerCallContext;
+import org.a2aproject.sdk.server.auth.UnauthenticatedUser;
 import org.a2aproject.sdk.spec.AgentCapabilities;
 import org.a2aproject.sdk.spec.AgentCard;
 import org.a2aproject.sdk.spec.AgentExtension;
@@ -123,5 +126,17 @@ class A2AExtensionsTest {
                 .build();
 
         assertNull(A2AExtensions.findExtensionByUri(card, "foo"));
+    }
+
+    @Test
+    void testGetActivatedExtensionsHeaderValue() {
+        ServerCallContext context = new ServerCallContext(UnauthenticatedUser.INSTANCE, Map.of(), Set.of("foo", "bar", "baz"));
+        assertNull(A2AExtensions.getActivatedExtensionsHeaderValue(context));
+
+        context.activateExtension("foo");
+        assertEquals("foo", A2AExtensions.getActivatedExtensionsHeaderValue(context));
+
+        context.activateExtension("bar");
+        assertEquals("bar,foo", A2AExtensions.getActivatedExtensionsHeaderValue(context));
     }
 }

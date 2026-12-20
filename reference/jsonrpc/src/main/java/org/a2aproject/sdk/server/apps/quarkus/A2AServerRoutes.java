@@ -378,6 +378,7 @@ public class A2AServerRoutes {
             error = new A2AErrorResponse(new InternalError("Internal error"));
         } finally {
             if (error != null) {
+                putActivatedExtensionsHeader(rc, context);
                 rc.response()
                         .setStatusCode(200)
                         .putHeader(CONTENT_TYPE, APPLICATION_JSON)
@@ -391,9 +392,11 @@ public class A2AServerRoutes {
                 Multi<String> sseEvents = streamingResponse
                         .map(response -> SseFormatter.formatResponseAsSSE(response, eventIdCounter.getAndIncrement()));
                 // Write SSE-formatted strings to HTTP response
-                SseResponseWriter.writeSseStrings(sseEvents, rc, context, streamingMultiSseSupportSubscribedRunnable);
+                SseResponseWriter.writeSseStrings(sseEvents, rc, context, streamingMultiSseSupportSubscribedRunnable,
+                        () -> putActivatedExtensionsHeader(rc, context));
 
             } else {
+                putActivatedExtensionsHeader(rc, context);
                 rc.response()
                         .setStatusCode(200)
                         .putHeader(CONTENT_TYPE, APPLICATION_JSON)
@@ -622,6 +625,19 @@ public class A2AServerRoutes {
      * @return the server call context
      * @see CallContextFactory
      */
+    /**
+     * Adds the {@code A2A-Extensions} response header listing the extensions the agent activated, if any.
+     *
+     * @param rc the Vert.x routing context
+     * @param context the server call context
+     */
+    private static void putActivatedExtensionsHeader(RoutingContext rc, ServerCallContext context) {
+        String activatedExtensions = A2AExtensions.getActivatedExtensionsHeaderValue(context);
+        if (activatedExtensions != null) {
+            rc.response().putHeader(A2AHeaders.A2A_EXTENSIONS, activatedExtensions);
+        }
+    }
+
     private ServerCallContext createCallContext(RoutingContext rc) {
         if (callContextFactory.isUnsatisfied()) {
             User user;

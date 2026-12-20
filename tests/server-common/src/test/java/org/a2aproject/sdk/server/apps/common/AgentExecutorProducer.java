@@ -58,6 +58,14 @@ public class AgentExecutorProducer {
                     return;
                 }
 
+                // Activate the requested extensions before emitting the first event
+                if (input.startsWith("activate-extensions:")) {
+                    ServerCallContext callContext = context.getCallContext();
+                    callContext.getRequestedExtensions().forEach(callContext::activateExtension);
+                    agentEmitter.sendMessage("extensions activated");
+                    return;
+                }
+
                 // Agent-to-agent communication test (routed by message content prefix)
                 if (input.startsWith("delegate:") || input.startsWith("a2a-local:")) {
                     handleAgentToAgentTest(context, agentEmitter);
