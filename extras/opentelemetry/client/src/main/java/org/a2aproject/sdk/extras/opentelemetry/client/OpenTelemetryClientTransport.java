@@ -34,10 +34,10 @@ import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import org.a2aproject.sdk.client.transport.spi.ClientTransport;
 import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallContext;
-import org.a2aproject.sdk.extras.opentelemetry.ErrorTypes;
 import org.a2aproject.sdk.extras.opentelemetry.StreamingEventAttributes;
 import org.a2aproject.sdk.jsonrpc.common.wrappers.ListTasksResult;
 import org.a2aproject.sdk.spec.A2AClientException;
+import org.a2aproject.sdk.spec.A2AErrorCodes;
 import org.a2aproject.sdk.spec.A2AMethods;
 import org.a2aproject.sdk.spec.AgentCard;
 import org.a2aproject.sdk.spec.CancelTaskParams;
@@ -127,7 +127,7 @@ public class OpenTelemetryClientTransport implements ClientTransport {
             success = true;
             return result;
         } catch (Exception ex) {
-            span.setAttribute(ERROR_TYPE, ErrorTypes.of(ex));
+            span.setAttribute(ERROR_TYPE, A2AErrorCodes.errorType(ex));
             span.setStatus(StatusCode.ERROR, ex.getMessage());
             throw ex;
         } finally {
@@ -180,7 +180,7 @@ public class OpenTelemetryClientTransport implements ClientTransport {
             );
             span.setStatus(StatusCode.OK);
         } catch (Exception ex) {
-            span.setAttribute(ERROR_TYPE, ErrorTypes.of(ex));
+            span.setAttribute(ERROR_TYPE, A2AErrorCodes.errorType(ex));
             span.setStatus(StatusCode.ERROR, ex.getMessage());
             if (!terminated.get()) {
                 recordOperationDuration(startNanos, A2AMethods.SEND_STREAMING_MESSAGE_METHOD, false);
@@ -216,7 +216,7 @@ public class OpenTelemetryClientTransport implements ClientTransport {
             success = true;
             return result;
         } catch (Exception ex) {
-            span.setAttribute(ERROR_TYPE, ErrorTypes.of(ex));
+            span.setAttribute(ERROR_TYPE, A2AErrorCodes.errorType(ex));
             span.setStatus(StatusCode.ERROR, ex.getMessage());
             throw ex;
         } finally {
@@ -250,7 +250,7 @@ public class OpenTelemetryClientTransport implements ClientTransport {
             success = true;
             return result;
         } catch (Exception ex) {
-            span.setAttribute(ERROR_TYPE, ErrorTypes.of(ex));
+            span.setAttribute(ERROR_TYPE, A2AErrorCodes.errorType(ex));
             span.setStatus(StatusCode.ERROR, ex.getMessage());
             throw ex;
         } finally {
@@ -284,7 +284,7 @@ public class OpenTelemetryClientTransport implements ClientTransport {
             success = true;
             return result;
         } catch (Exception ex) {
-            span.setAttribute(ERROR_TYPE, ErrorTypes.of(ex));
+            span.setAttribute(ERROR_TYPE, A2AErrorCodes.errorType(ex));
             span.setStatus(StatusCode.ERROR, ex.getMessage());
             throw ex;
         } finally {
@@ -322,7 +322,7 @@ public class OpenTelemetryClientTransport implements ClientTransport {
             success = true;
             return result;
         } catch (Exception ex) {
-            span.setAttribute(ERROR_TYPE, ErrorTypes.of(ex));
+            span.setAttribute(ERROR_TYPE, A2AErrorCodes.errorType(ex));
             span.setStatus(StatusCode.ERROR, ex.getMessage());
             throw ex;
         } finally {
@@ -360,7 +360,7 @@ public class OpenTelemetryClientTransport implements ClientTransport {
             success = true;
             return result;
         } catch (Exception ex) {
-            span.setAttribute(ERROR_TYPE, ErrorTypes.of(ex));
+            span.setAttribute(ERROR_TYPE, A2AErrorCodes.errorType(ex));
             span.setStatus(StatusCode.ERROR, ex.getMessage());
             throw ex;
         } finally {
@@ -398,7 +398,7 @@ public class OpenTelemetryClientTransport implements ClientTransport {
             success = true;
             return result;
         } catch (Exception ex) {
-            span.setAttribute(ERROR_TYPE, ErrorTypes.of(ex));
+            span.setAttribute(ERROR_TYPE, A2AErrorCodes.errorType(ex));
             span.setStatus(StatusCode.ERROR, ex.getMessage());
             throw ex;
         } finally {
@@ -430,7 +430,7 @@ public class OpenTelemetryClientTransport implements ClientTransport {
             span.setStatus(StatusCode.OK);
             success = true;
         } catch (Exception ex) {
-            span.setAttribute(ERROR_TYPE, ErrorTypes.of(ex));
+            span.setAttribute(ERROR_TYPE, A2AErrorCodes.errorType(ex));
             span.setStatus(StatusCode.ERROR, ex.getMessage());
             throw ex;
         } finally {
@@ -468,7 +468,7 @@ public class OpenTelemetryClientTransport implements ClientTransport {
             );
             span.setStatus(StatusCode.OK);
         } catch (Exception ex) {
-            span.setAttribute(ERROR_TYPE, ErrorTypes.of(ex));
+            span.setAttribute(ERROR_TYPE, A2AErrorCodes.errorType(ex));
             span.setStatus(StatusCode.ERROR, ex.getMessage());
             if (!terminated.get()) {
                 recordOperationDuration(startNanos, A2AMethods.SUBSCRIBE_TO_TASK_METHOD, false);
@@ -498,7 +498,7 @@ public class OpenTelemetryClientTransport implements ClientTransport {
             success = true;
             return result;
         } catch (Exception ex) {
-            span.setAttribute(ERROR_TYPE, ErrorTypes.of(ex));
+            span.setAttribute(ERROR_TYPE, A2AErrorCodes.errorType(ex));
             span.setStatus(StatusCode.ERROR, ex.getMessage());
             throw ex;
         } finally {
@@ -587,7 +587,7 @@ public class OpenTelemetryClientTransport implements ClientTransport {
                     closingSpan.setStatus(StatusCode.OK);
                     delegate.accept(null);
                 } else {
-                    closingSpan.setAttribute(ERROR_TYPE, ErrorTypes.of(t));
+                    closingSpan.setAttribute(ERROR_TYPE, A2AErrorCodes.errorType(t));
                     closingSpan.setStatus(StatusCode.ERROR, t.getMessage());
                     delegate.accept(t);
                 }

@@ -39,13 +39,13 @@ import java.util.Map;
 import java.util.concurrent.Flow;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Logger;
-import org.a2aproject.sdk.extras.opentelemetry.ErrorTypes;
 import org.a2aproject.sdk.extras.opentelemetry.StreamingEventAttributes;
 import org.a2aproject.sdk.jsonrpc.common.wrappers.ListTasksResult;
 import org.a2aproject.sdk.server.ServerCallContext;
 import org.a2aproject.sdk.server.auth.TaskOperation;
 import org.a2aproject.sdk.server.requesthandlers.RequestHandler;
 import org.a2aproject.sdk.spec.A2AError;
+import org.a2aproject.sdk.spec.A2AErrorCodes;
 import org.a2aproject.sdk.spec.A2AMethods;
 import org.a2aproject.sdk.spec.CancelTaskParams;
 import org.a2aproject.sdk.spec.DeleteTaskPushNotificationConfigParams;
@@ -179,7 +179,7 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
             span.setStatus(StatusCode.OK);
             return result;
         } catch (A2AError error) {
-            span.setAttribute(ERROR_TYPE, ErrorTypes.of(error));
+            span.setAttribute(ERROR_TYPE, A2AErrorCodes.errorType(error));
             span.setStatus(StatusCode.ERROR, error.getMessage());
             throw error;
         } finally {
@@ -212,7 +212,7 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
             span.setStatus(StatusCode.OK);
             return result;
         } catch (A2AError error) {
-            span.setAttribute(ERROR_TYPE, ErrorTypes.of(error));
+            span.setAttribute(ERROR_TYPE, A2AErrorCodes.errorType(error));
             span.setStatus(StatusCode.ERROR, error.getMessage());
             throw error;
         } finally {
@@ -246,7 +246,7 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
             span.setStatus(StatusCode.OK);
             return result;
         } catch (A2AError error) {
-            span.setAttribute(ERROR_TYPE, ErrorTypes.of(error));
+            span.setAttribute(ERROR_TYPE, A2AErrorCodes.errorType(error));
             span.setStatus(StatusCode.ERROR, error.getMessage());
             throw error;
         } finally {
@@ -295,7 +295,7 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
             span.setStatus(StatusCode.OK);
             return result;
         } catch (A2AError error) {
-            span.setAttribute(ERROR_TYPE, ErrorTypes.of(error));
+            span.setAttribute(ERROR_TYPE, A2AErrorCodes.errorType(error));
             span.setStatus(StatusCode.ERROR, error.getMessage());
             throw error;
         } finally {
@@ -350,7 +350,7 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
         } catch (A2AError error) {
             StreamingEventAttributes.recordDuration(streamingDurationHistogram(),
                     startNanos, A2AMethods.SEND_STREAMING_MESSAGE_METHOD, false);
-            span.setAttribute(ERROR_TYPE, ErrorTypes.of(error));
+            span.setAttribute(ERROR_TYPE, A2AErrorCodes.errorType(error));
             span.setStatus(StatusCode.ERROR, error.getMessage());
             throw error;
         } finally {
@@ -387,7 +387,7 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
             span.setStatus(StatusCode.OK);
             return result;
         } catch (A2AError error) {
-            span.setAttribute(ERROR_TYPE, ErrorTypes.of(error));
+            span.setAttribute(ERROR_TYPE, A2AErrorCodes.errorType(error));
             span.setStatus(StatusCode.ERROR, error.getMessage());
             throw error;
         } finally {
@@ -424,7 +424,7 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
             span.setStatus(StatusCode.OK);
             return result;
         } catch (A2AError error) {
-            span.setAttribute(ERROR_TYPE, ErrorTypes.of(error));
+            span.setAttribute(ERROR_TYPE, A2AErrorCodes.errorType(error));
             span.setStatus(StatusCode.ERROR, error.getMessage());
             throw error;
         } finally {
@@ -464,7 +464,7 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
         } catch (A2AError error) {
             StreamingEventAttributes.recordDuration(streamingDurationHistogram(),
                     startNanos, A2AMethods.SUBSCRIBE_TO_TASK_METHOD, false);
-            span.setAttribute(ERROR_TYPE, ErrorTypes.of(error));
+            span.setAttribute(ERROR_TYPE, A2AErrorCodes.errorType(error));
             span.setStatus(StatusCode.ERROR, error.getMessage());
             throw error;
         } finally {
@@ -498,7 +498,7 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
             span.setStatus(StatusCode.OK);
             return result;
         } catch (A2AError error) {
-            span.setAttribute(ERROR_TYPE, ErrorTypes.of(error));
+            span.setAttribute(ERROR_TYPE, A2AErrorCodes.errorType(error));
             span.setStatus(StatusCode.ERROR, error.getMessage());
             throw error;
         } finally {
@@ -524,7 +524,7 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
             delegate.onDeleteTaskPushNotificationConfig(params, context);
             span.setStatus(StatusCode.OK);
         } catch (A2AError error) {
-            span.setAttribute(ERROR_TYPE, ErrorTypes.of(error));
+            span.setAttribute(ERROR_TYPE, A2AErrorCodes.errorType(error));
             span.setStatus(StatusCode.ERROR, error.getMessage());
             throw error;
         } finally {
@@ -649,7 +649,7 @@ public abstract class OpenTelemetryRequestHandlerDecorator implements RequestHan
                     .addLink(config.parentSpanContext())
                     .startSpan();
             try (Scope ignored = closingSpan.makeCurrent()) {
-                closingSpan.setAttribute(ERROR_TYPE, ErrorTypes.of(throwable));
+                closingSpan.setAttribute(ERROR_TYPE, A2AErrorCodes.errorType(throwable));
                 closingSpan.setStatus(StatusCode.ERROR, throwable.getMessage());
                 delegate.onError(throwable);
             } catch (Throwable t) {
