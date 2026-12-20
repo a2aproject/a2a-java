@@ -146,7 +146,7 @@ class OpenTelemetryPushNotificationSenderDecoratorTest {
         assertThrows(RuntimeException.class, () -> decorator.sendNotification(event, null));
 
         verify(span).setStatus(StatusCode.ERROR, "webhook unreachable");
-        verify(span).setAttribute(ERROR_TYPE, "webhook unreachable");
+        verify(span).setAttribute(ERROR_TYPE, RuntimeException.class.getName());
         verify(span).end();
     }
 
