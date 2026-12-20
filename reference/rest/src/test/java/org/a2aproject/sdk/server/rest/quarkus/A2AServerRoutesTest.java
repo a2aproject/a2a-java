@@ -202,6 +202,24 @@ public class A2AServerRoutesTest {
     }
 
     @Test
+    public void testActivatedExtensions_ReturnedInExtendedAgentCardResponseHeader() {
+        HTTPRestResponse mockHttpResponse = mock(HTTPRestResponse.class);
+        when(mockHttpResponse.getStatusCode()).thenReturn(200);
+        when(mockHttpResponse.getContentType()).thenReturn(APPLICATION_JSON);
+        when(mockHttpResponse.getBody()).thenReturn("{}");
+        when(mockRestHandler.getExtendedAgentCard(any(ServerCallContext.class), anyString()))
+                .thenAnswer(invocation -> {
+                    ServerCallContext context = invocation.getArgument(0);
+                    context.activateExtension("https://example.com/ext/a");
+                    return mockHttpResponse;
+                });
+
+        routes.getExtendedAgentCard(mockRoutingContext);
+
+        verify(mockResponse).putHeader(A2AHeaders.A2A_EXTENSIONS, "https://example.com/ext/a");
+    }
+
+    @Test
     public void testNoActivatedExtensions_NoResponseHeader() {
         when(mockRoutingContext.pathParam("taskId")).thenReturn("task123");
         HTTPRestResponse mockHttpResponse = mock(HTTPRestResponse.class);

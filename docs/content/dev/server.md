@@ -157,6 +157,19 @@ public class WeatherAgentExecutorProducer {
 }
 ```
 
+### Activating Extensions
+
+When the agent uses an extension the client requested, activate it in the call context:
+
+```java
+ServerCallContext callContext = context.getCallContext();
+if (callContext.isExtensionRequested(EXTENSION_URI)) {
+    callContext.activateExtension(EXTENSION_URI);
+}
+```
+
+JSON-RPC and REST responses list the activated extensions in the `A2A-Extensions` header. A streaming response sends its headers with the first event, so activate extensions before emitting any event: later activations are not returned to the client.
+
 ## 4. Configuration
 
 See [Configuration](configuration) for all config properties and tuning.

@@ -96,6 +96,15 @@ public class ServerCallContext {
         return new HashSet<>(activatedExtensions);
     }
 
+    /**
+     * Marks an extension as activated for this request.
+     *
+     * <p>The JSON-RPC and REST transports return the activated extensions in the {@code A2A-Extensions}
+     * response header. A streaming response sends its headers with the first event, so activate extensions
+     * before emitting it: later activations are not returned to the client.
+     *
+     * @param extensionUri the URI of the extension
+     */
     public void activateExtension(String extensionUri) {
         activatedExtensions.add(extensionUri);
     }

@@ -2680,6 +2680,29 @@ public abstract class AbstractA2AServerTest {
         return client.sendAsync(httpRequest, HttpResponse.BodyHandlers.ofLines());
     }
 
+    /**
+     * Sends a streaming request that makes the agent activate the requested extension before its first
+     * event, and checks that the response headers list it.
+     */
+    protected void assertActivatedExtensionInStreamingResponse(String path, String body) throws Exception {
+        String extension = "https://example.com/ext/a";
+        HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create("http://localhost:" + serverPort + path))
+                .POST(HttpRequest.BodyPublishers.ofString(body))
+                .header("Content-Type", APPLICATION_JSON)
+                .header("Accept", MediaType.SERVER_SENT_EVENTS)
+                .header(A2AHeaders.A2A_VERSION, AgentInterface.CURRENT_PROTOCOL_VERSION)
+                .header(A2AHeaders.A2A_EXTENSIONS, extension)
+                .build();
+
+        HttpResponse<String> response = HttpClient.newHttpClient()
+                .send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+
+        assertEquals(200, response.statusCode());
+        assertTrue(response.body().contains("extensions activated"), response.body());
+        assertEquals(List.of(extension), response.headers().allValues(A2AHeaders.A2A_EXTENSIONS));
+    }
+
     private SendStreamingMessageResponse extractJsonResponseFromSseLine(String line) throws JsonProcessingException {
         line = extractSseData(line);
         if (line != null) {

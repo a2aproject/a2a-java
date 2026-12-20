@@ -818,8 +818,9 @@ public class A2AServerRoutes {
      */
     @Authenticated
     public void getExtendedAgentCard(RoutingContext rc) {
-        HTTPRestResponse response = jsonRestHandler.getExtendedAgentCard(createCallContext(rc, GET_EXTENDED_AGENT_CARD_METHOD), extractTenant(rc));
-        sendResponse(rc, response);
+        ServerCallContext context = createCallContext(rc, GET_EXTENDED_AGENT_CARD_METHOD);
+        HTTPRestResponse response = jsonRestHandler.getExtendedAgentCard(context, extractTenant(rc));
+        sendResponse(rc, context, response);
     }
 
     /**

@@ -90,6 +90,19 @@ public abstract class QuarkusA2ARestTest extends AbstractA2AServerTest {
     }
 
     @Test
+    @Timeout(value = 30, unit = TimeUnit.SECONDS)
+    public void testActivatedExtensionReturnedInStreamingResponse() throws Exception {
+        assertActivatedExtensionInStreamingResponse("/message:stream", """
+                {
+                  "message": {
+                    "messageId": "activate-extensions",
+                    "role": "ROLE_USER",
+                    "parts": [{"text": "activate-extensions:"}]
+                  }
+                }""");
+    }
+
+    @Test
     public void testRestResponsesUseA2aJsonContentType() throws Exception {
         String taskId = "rest-content-type-test";
         saveTaskInTaskStore(Task.builder().id(taskId).contextId("rest-content-type-context")
