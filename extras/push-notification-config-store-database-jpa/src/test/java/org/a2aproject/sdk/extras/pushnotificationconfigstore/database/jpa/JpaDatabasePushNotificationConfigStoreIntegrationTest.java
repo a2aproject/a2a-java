@@ -565,6 +565,31 @@ public class JpaDatabasePushNotificationConfigStoreIntegrationTest {
       assertEquals("cfg0", allConfigIds.get(14),
           "Last config should be oldest created");
     }
+
+    @Test
+    @Transactional
+    public void testPaginationReturnsConfigsCreatedInTheSameMillisecond() {
+      String taskId = "task_same_millisecond_" + System.currentTimeMillis();
+      // No delay between the configs, so many of them are created within the same millisecond
+      int size = 50;
+      for (int i = 0; i < size; i++) {
+        pushNotificationConfigStore.setInfo(TaskPushNotificationConfig.builder(createSamplePushConfig(
+            "http://url" + i + ".com/callback", "cfg" + i, "token" + i)).taskId(taskId).build());
+      }
+
+      List<String> configIds = new java.util.ArrayList<>();
+      String pageToken = "";
+      do {
+        ListTaskPushNotificationConfigsResult result = pushNotificationConfigStore.getInfo(
+            new ListTaskPushNotificationConfigsParams(taskId, 1, pageToken, ""));
+        result.configs().forEach(c -> configIds.add(c.id()));
+        pageToken = result.nextPageToken();
+      } while (pageToken != null && configIds.size() <= size);
+
+      assertEquals(size, configIds.size(), "Should retrieve every config exactly once");
+      assertEquals(size, new java.util.HashSet<>(configIds).size(), "All config IDs should be unique");
+    }
+
   private void createSamples(String taskId, int size) {
         // Create configs with slight delays to ensure unique timestamps for deterministic ordering
         for (int i = 0; i < size; i++) {
