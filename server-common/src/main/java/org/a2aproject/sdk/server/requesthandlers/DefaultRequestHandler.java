@@ -380,8 +380,16 @@ public class DefaultRequestHandler implements RequestHandler {
                 configProvider.getValue(A2A_BLOCKING_CONSUMPTION_TIMEOUT_SECONDS));
         reconciliationTimeoutSeconds = Integer.parseInt(
                 configProvider.getValue(A2A_BLOCKING_RECONCILIATION_TIMEOUT_SECONDS));
-        authorizationProvider = CdiUtils.getIfResolvable(authorizationProviderInstance);
-        agentExecutorRouter = CdiUtils.getIfResolvable(agentExecutorRouterInstance);
+        // Only run the CDI lookup when the handler was created through the CDI constructor
+        // (the Instance field is set). Otherwise a builder-supplied provider/router would be
+        // overwritten with null when a non-CDI container (e.g. Spring) invokes this
+        // @PostConstruct method. Mirrors the agentExecutor guard below.
+        if (authorizationProvider == null && authorizationProviderInstance != null) {
+            authorizationProvider = CdiUtils.getIfResolvable(authorizationProviderInstance);
+        }
+        if (agentExecutorRouter == null && agentExecutorRouterInstance != null) {
+            agentExecutorRouter = CdiUtils.getIfResolvable(agentExecutorRouterInstance);
+        }
         if (agentExecutor == null && agentExecutorInstance != null) {
             agentExecutor = CdiUtils.resolveDefault(agentExecutorInstance);
         }

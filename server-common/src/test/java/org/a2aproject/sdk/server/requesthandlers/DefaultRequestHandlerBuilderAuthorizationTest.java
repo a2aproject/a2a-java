@@ -26,6 +26,7 @@ import java.util.concurrent.Executors;
 import org.a2aproject.sdk.jsonrpc.common.wrappers.ListTasksResult;
 import org.a2aproject.sdk.server.ServerCallContext;
 import org.a2aproject.sdk.server.agentexecution.AgentExecutor;
+import org.a2aproject.sdk.server.config.A2AConfigProvider;
 import org.a2aproject.sdk.server.agentexecution.RequestContext;
 import org.a2aproject.sdk.server.auth.SimpleTaskAuthorizationProvider;
 import org.a2aproject.sdk.server.auth.TaskAuthorizationProvider;
@@ -603,6 +604,42 @@ class DefaultRequestHandlerBuilderAuthorizationTest {
 
             assertEquals(1, resultA.tasks().size());
             assertEquals(1, resultB.tasks().size());
+        }
+    }
+
+    @Nested
+    class PostConstructTests {
+
+        @Test
+        void initConfigKeepsBuilderAuthorizationProvider() throws A2AError {
+            DefaultRequestHandler postConstructed = DefaultRequestHandler.builder()
+                    .agentExecutor(completingAgentExecutor())
+                    .taskStore(taskStore)
+                    .queueManager(queueManager)
+                    .pushConfigStore(new InMemoryPushNotificationConfigStore())
+                    .mainEventBusProcessor(mainEventBusProcessor)
+                    .executor(executor)
+                    .eventConsumerExecutor(executor)
+                    .authorizationProvider(authProvider)
+                    .build();
+
+            // Simulate a non-CDI container (e.g. Spring) injecting config and then invoking
+            // the @PostConstruct method on a builder-constructed handler.
+            A2AConfigProvider configProvider = mock(A2AConfigProvider.class);
+            when(configProvider.getValue("a2a.blocking.agent.timeout.seconds")).thenReturn("30");
+            when(configProvider.getValue("a2a.blocking.consumption.timeout.seconds")).thenReturn("5");
+            when(configProvider.getValue("a2a.blocking.reconciliation.timeout.seconds")).thenReturn("7");
+            when(configProvider.getValue("a2a.authorization.required")).thenReturn("true");
+            postConstructed.configProvider = configProvider;
+            postConstructed.initConfig();
+
+            Task task = saveTaskOwnedBy("userA");
+            // The builder-supplied provider must survive initConfig(): the owner is still allowed...
+            assertNotNull(
+                    postConstructed.onGetTask(new TaskQueryParams(task.id(), null, null), contextForUser("userA")));
+            // ...and a non-owner is still denied, i.e. the provider was not replaced by null.
+            assertThrows(TaskNotFoundError.class,
+                    () -> postConstructed.onGetTask(new TaskQueryParams(task.id(), null, null), contextForUser("userB")));
         }
     }
 
