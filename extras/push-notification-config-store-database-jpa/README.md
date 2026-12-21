@@ -78,6 +78,8 @@ CREATE TABLE a2a_push_notification_configs (
     task_id VARCHAR(255) NOT NULL,
     config_id VARCHAR(255) NOT NULL,
     task_data TEXT NOT NULL,
+    protocol_version VARCHAR(255),
+    created_at TIMESTAMP,
     PRIMARY KEY (task_id, config_id)
 );
 ```
