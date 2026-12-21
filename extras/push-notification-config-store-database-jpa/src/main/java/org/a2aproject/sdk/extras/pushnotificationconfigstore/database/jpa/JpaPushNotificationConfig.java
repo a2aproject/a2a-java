@@ -14,6 +14,7 @@ import org.a2aproject.sdk.spec.TaskPushNotificationConfig;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 
 @Entity
 @Table(name = "a2a_push_notification_configs")
@@ -45,7 +46,8 @@ public class JpaPushNotificationConfig {
     @PrePersist
     protected void onCreate() {
       if (createdAt == null) {
-        createdAt = Instant.now();
+        // Page tokens carry milliseconds, so a more precise value would make the next page skip configs
+        createdAt = Instant.now().truncatedTo(ChronoUnit.MILLIS);
       }
     }
 
