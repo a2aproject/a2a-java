@@ -106,6 +106,14 @@ client.subscribeToTask(taskIdParams, customConsumers, customErrorHandler);
 AgentCard serverCard = client.getExtendedAgentCard();
 ```
 
+If a client may disconnect, save the task ID from the original `TaskEvent`
+(`taskEvent.getTask().id()`) in your application. After reconnecting, use that ID
+with `subscribeToTask`. In A2A 1.0 the first event contains the current task
+snapshot, followed by live updates. The protocol does not guarantee replay of
+individual events missed during the disconnect. If the task has already reached a
+terminal state, use `getTask` to retrieve its final state and artifacts. See
+[Subscribe to Task in the A2A specification](https://a2a-protocol.org/v1.0.0/specification/#316-subscribe-to-task).
+
 ## Push Notifications
 
 ```java
