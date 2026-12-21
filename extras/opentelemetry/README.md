@@ -33,7 +33,7 @@ Quarkus-based integration tests for OpenTelemetry functionality.
 ```xml
 <dependency>
     <groupId>org.a2aproject.sdk</groupId>
-    <artifactId>a2a-extras-opentelemetry-server</artifactId>
+    <artifactId>a2a-java-sdk-opentelemetry-server</artifactId>
     <version>${a2a.version}</version>
 </dependency>
 ```
@@ -87,7 +87,7 @@ Add the client tracing module:
 ```xml
 <dependency>
     <groupId>org.a2aproject.sdk</groupId>
-    <artifactId>a2a-extras-opentelemetry-client</artifactId>
+    <artifactId>a2a-java-sdk-opentelemetry-client</artifactId>
     <version>${a2a.version}</version>
 </dependency>
 ```
@@ -109,7 +109,7 @@ Add the propagation module:
 ```xml
 <dependency>
     <groupId>org.a2aproject.sdk</groupId>
-    <artifactId>a2a-extras-opentelemetry-client-propagation</artifactId>
+    <artifactId>a2a-java-sdk-opentelemetry-client-propagation</artifactId>
     <version>${a2a.version}</version>
 </dependency>
 ```
