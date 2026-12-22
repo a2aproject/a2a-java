@@ -454,7 +454,7 @@ public class ResultAggregatorTest {
         );
 
         Task authRequiredTask = createSampleTask(taskId, TaskState.TASK_STATE_AUTH_REQUIRED, "ctx1");
-        when(mockTaskManager.getTask()).thenReturn(authRequiredTask);
+        when(mockTaskManager.getLatestTask()).thenReturn(authRequiredTask);
 
         // Create event queue infrastructure
         MainEventBus mainEventBus = new MainEventBus();
