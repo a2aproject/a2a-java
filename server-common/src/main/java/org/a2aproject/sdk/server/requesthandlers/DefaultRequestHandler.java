@@ -241,6 +241,9 @@ public class DefaultRequestHandler implements RequestHandler {
 
     private boolean pushNotificationsEnabled;
 
+    // Set by Builder.build(), so initConfig() keeps the values the builder set.
+    private boolean configuredByBuilder;
+
     /**
      * Timeout in seconds to wait for agent execution to complete in blocking calls.
      * This allows slow agents (LLM-based, data processing, external APIs) sufficient time.
@@ -374,6 +377,13 @@ public class DefaultRequestHandler implements RequestHandler {
     @SuppressWarnings("NullAway.Init")
     @PostConstruct
     void initConfig() {
+        if (configuredByBuilder) {
+            // builder() already set the timeouts, the push notification and authorization settings,
+            // the authorization provider and router, and the request context builder. Keep them when
+            // a non-CDI container (e.g. Spring) invokes this @PostConstruct method: these properties
+            // configure the CDI-managed handler, and manual wiring uses the builder methods.
+            return;
+        }
         agentCompletionTimeoutSeconds = Integer.parseInt(
                 configProvider.getValue(A2A_BLOCKING_AGENT_TIMEOUT_SECONDS));
         consumptionCompletionTimeoutSeconds = Integer.parseInt(
@@ -556,6 +566,7 @@ public class DefaultRequestHandler implements RequestHandler {
             handler.pushNotificationsEnabled = pushNotificationsEnabled;
             handler.requestContextBuilder =
                     () -> new SimpleRequestContextBuilder(taskStore, populateReferredTasks, authorizationProvider);
+            handler.configuredByBuilder = true;
             return handler;
         }
     }
