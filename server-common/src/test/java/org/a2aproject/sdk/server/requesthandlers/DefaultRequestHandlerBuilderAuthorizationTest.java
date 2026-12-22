@@ -63,6 +63,7 @@ import org.a2aproject.sdk.spec.TaskQueryParams;
 import org.a2aproject.sdk.spec.TaskState;
 import org.a2aproject.sdk.spec.TaskStatus;
 import org.a2aproject.sdk.spec.TextPart;
+import org.a2aproject.sdk.spec.UnsupportedOperationError;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
@@ -640,6 +641,66 @@ class DefaultRequestHandlerBuilderAuthorizationTest {
             // ...and a non-owner is still denied, i.e. the provider was not replaced by null.
             assertThrows(TaskNotFoundError.class,
                     () -> postConstructed.onGetTask(new TaskQueryParams(task.id(), null, null), contextForUser("userB")));
+        }
+
+        @Test
+        void initConfigKeepsBuilderPushNotificationsSetting() {
+            DefaultRequestHandler postConstructed = DefaultRequestHandler.builder()
+                    .agentExecutor(completingAgentExecutor())
+                    .taskStore(taskStore)
+                    .queueManager(queueManager)
+                    .pushConfigStore(new InMemoryPushNotificationConfigStore())
+                    .mainEventBusProcessor(mainEventBusProcessor)
+                    .executor(executor)
+                    .eventConsumerExecutor(executor)
+                    .authorizationProvider(authProvider)
+                    .pushNotificationsEnabled(false)
+                    .build();
+
+            postConstructed.configProvider = configProviderWithDefaults();
+            postConstructed.initConfig();
+
+            // The builder turned push notifications off; the config default (enabled) must not
+            // turn them back on.
+            Task task = saveTaskOwnedBy("userA");
+            assertThrows(UnsupportedOperationError.class,
+                    () -> postConstructed.onCreateTaskPushNotificationConfig(
+                            TaskPushNotificationConfig.builder().taskId(task.id()).url("https://example.com/push").build(),
+                            contextForUser("userA")));
+        }
+
+        @Test
+        void initConfigKeepsBuilderTimeouts() {
+            DefaultRequestHandler postConstructed = DefaultRequestHandler.builder()
+                    .agentExecutor(completingAgentExecutor())
+                    .taskStore(taskStore)
+                    .queueManager(queueManager)
+                    .mainEventBusProcessor(mainEventBusProcessor)
+                    .executor(executor)
+                    .eventConsumerExecutor(executor)
+                    .agentCompletionTimeoutSeconds(42)
+                    .consumptionCompletionTimeoutSeconds(43)
+                    .reconciliationTimeoutSeconds(44)
+                    .build();
+
+            postConstructed.configProvider = configProviderWithDefaults();
+            postConstructed.initConfig();
+
+            assertEquals(42, postConstructed.agentCompletionTimeoutSeconds);
+            assertEquals(43, postConstructed.consumptionCompletionTimeoutSeconds);
+            assertEquals(44, postConstructed.reconciliationTimeoutSeconds);
+        }
+
+        // Config as a non-CDI container would supply it, with the documented defaults.
+        private A2AConfigProvider configProviderWithDefaults() {
+            A2AConfigProvider configProvider = mock(A2AConfigProvider.class);
+            when(configProvider.getValue("a2a.blocking.agent.timeout.seconds")).thenReturn("30");
+            when(configProvider.getValue("a2a.blocking.consumption.timeout.seconds")).thenReturn("5");
+            when(configProvider.getValue("a2a.blocking.reconciliation.timeout.seconds")).thenReturn("7");
+            when(configProvider.getValue("a2a.push-notification.enabled")).thenReturn("true");
+            when(configProvider.getValue("a2a.request-context.populate-referred-tasks")).thenReturn("false");
+            when(configProvider.getValue("a2a.authorization.required")).thenReturn("true");
+            return configProvider;
         }
     }
 

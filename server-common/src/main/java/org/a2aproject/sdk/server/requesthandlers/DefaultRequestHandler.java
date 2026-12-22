@@ -241,6 +241,9 @@ public class DefaultRequestHandler implements RequestHandler {
 
     private boolean pushNotificationsEnabled;
 
+    // Set by Builder.build(), so initConfig() keeps the values the builder set.
+    private boolean configuredByBuilder;
+
     /**
      * Timeout in seconds to wait for agent execution to complete in blocking calls.
      * This allows slow agents (LLM-based, data processing, external APIs) sufficient time.
@@ -374,22 +377,21 @@ public class DefaultRequestHandler implements RequestHandler {
     @SuppressWarnings("NullAway.Init")
     @PostConstruct
     void initConfig() {
+        if (configuredByBuilder) {
+            // builder() already set the timeouts, the push notification and authorization settings,
+            // the authorization provider and router, and the request context builder. Keep them when
+            // a non-CDI container (e.g. Spring) invokes this @PostConstruct method: these properties
+            // configure the CDI-managed handler, and manual wiring uses the builder methods.
+            return;
+        }
         agentCompletionTimeoutSeconds = Integer.parseInt(
                 configProvider.getValue(A2A_BLOCKING_AGENT_TIMEOUT_SECONDS));
         consumptionCompletionTimeoutSeconds = Integer.parseInt(
                 configProvider.getValue(A2A_BLOCKING_CONSUMPTION_TIMEOUT_SECONDS));
         reconciliationTimeoutSeconds = Integer.parseInt(
                 configProvider.getValue(A2A_BLOCKING_RECONCILIATION_TIMEOUT_SECONDS));
-        // Only run the CDI lookup when the handler was created through the CDI constructor
-        // (the Instance field is set). Otherwise a builder-supplied provider/router would be
-        // overwritten with null when a non-CDI container (e.g. Spring) invokes this
-        // @PostConstruct method. Mirrors the agentExecutor guard below.
-        if (authorizationProvider == null && authorizationProviderInstance != null) {
-            authorizationProvider = CdiUtils.getIfResolvable(authorizationProviderInstance);
-        }
-        if (agentExecutorRouter == null && agentExecutorRouterInstance != null) {
-            agentExecutorRouter = CdiUtils.getIfResolvable(agentExecutorRouterInstance);
-        }
+        authorizationProvider = CdiUtils.getIfResolvable(authorizationProviderInstance);
+        agentExecutorRouter = CdiUtils.getIfResolvable(agentExecutorRouterInstance);
         if (agentExecutor == null && agentExecutorInstance != null) {
             agentExecutor = CdiUtils.resolveDefault(agentExecutorInstance);
         }
@@ -564,6 +566,7 @@ public class DefaultRequestHandler implements RequestHandler {
             handler.pushNotificationsEnabled = pushNotificationsEnabled;
             handler.requestContextBuilder =
                     () -> new SimpleRequestContextBuilder(taskStore, populateReferredTasks, authorizationProvider);
+            handler.configuredByBuilder = true;
             return handler;
         }
     }
