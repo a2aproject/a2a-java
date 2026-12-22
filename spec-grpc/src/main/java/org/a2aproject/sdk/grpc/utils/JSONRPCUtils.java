@@ -648,11 +648,20 @@ public class JSONRPCUtils {
         if (jsonRpc.has("id")) {
             if (jsonRpc.get("id").isJsonPrimitive()) {
                 JsonPrimitive primitive = jsonRpc.getAsJsonPrimitive("id");
-                // JSON number literals (e.g. 123) are returned as Integer. String primitives
+                // JSON number literals (e.g. 123) are returned as Integer, larger ones as Long. String primitives
                 // (UUIDs, numeric strings like "123") are returned as String without parsing.
                 // This avoids a thrown-and-caught NumberFormatException on every SSE event
                 // when the client uses a UUID as the request ID (the default).
-                id = primitive.isNumber() ? primitive.getAsInt() : primitive.getAsString();
+                if (primitive.isNumber()) {
+                    long value = primitive.getAsLong();
+                    if (value == (int) value) {
+                        id = (int) value;
+                    } else {
+                        id = value;
+                    }
+                } else {
+                    id = primitive.getAsString();
+                }
             } else {
                 throw new JsonMappingException(null, "Invalid 'id' type: " + jsonRpc.get("id").getClass().getSimpleName()
                         + ". ID must be a JSON string or number, not an object or array.");

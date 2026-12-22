@@ -1294,4 +1294,15 @@ public class JSONRPCUtilsTest {
         assertEquals(42, id);
     }
 
+    @ParameterizedTest
+    @ValueSource(longs = {Integer.MIN_VALUE - 1L, Integer.MAX_VALUE + 1L, 1766392664123L, Long.MAX_VALUE})
+    public void testGetAndValidateId_NumericIdOutsideIntRange_KeepsValue(long requestId) throws Exception {
+        JsonObject request = JsonParser.parseString("{\"id\": " + requestId + "}").getAsJsonObject();
+        Object id = JSONRPCUtils.getAndValidateId(request);
+        assertEquals(requestId, id);
+
+        String response = JSONRPCUtils.toJsonRPCErrorResponse(id, new TaskNotFoundError());
+        assertEquals(requestId, JsonParser.parseString(response).getAsJsonObject().get("id").getAsLong());
+    }
+
 }
