@@ -33,7 +33,7 @@ public class QuarkusA2ARest_v0_3_WithAuthAndroidTest extends AbstractA2AServerWi
     @Override
     protected void configureTransportWithAuth(ClientBuilder_v0_3 builder) {
         AuthInterceptor_v0_3 authInterceptor = new AuthInterceptor_v0_3(
-                (schemeName, context) -> BASIC_AUTH_SCHEME_NAME.equals(schemeName) ? getEncodedCredentials() : null
+                (destination, schemeName, context) -> getTransportUrl().equals(destination) && BASIC_AUTH_SCHEME_NAME.equals(schemeName) ? getEncodedCredentials() : null
         );
 
         builder.withTransport(RestTransport_v0_3.class,

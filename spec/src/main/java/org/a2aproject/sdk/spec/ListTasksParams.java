@@ -13,7 +13,7 @@ import org.jspecify.annotations.Nullable;
  * @param pageSize Maximum number of tasks to return (1-100, defaults to 50)
  * @param pageToken Token for pagination from a previous ListTasksResult
  * @param historyLength Number of recent messages to include in each task's history (defaults to 0)
- * @param statusTimestampAfter Filter tasks updated after this timestamp
+ * @param statusTimestampAfter Filter tasks updated at or after this timestamp
  * @param includeArtifacts Whether to include artifacts in the returned tasks (defaults to false)
  * @param tenant optional tenant, provided as a path parameter.
  */

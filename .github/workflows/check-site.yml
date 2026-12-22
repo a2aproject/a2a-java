@@ -17,10 +17,15 @@ jobs:
         run: .github/scripts/test-create-latest-alias.sh
       - name: Generate Roq Site
         uses: quarkiverse/quarkus-roq@d0bdb4255f4dcc3ddd218c83f9dd19faa823ac31 # v1.1
+        env:
+          # Keep the Javadoc files out of Roq's generated static-file registry.
+          SITE_IGNORED_FILES: '*/apidocs/**'
         with:
           site-directory: ./docs/
           github-pages: 'false'
           site-url: https://a2aproject.github.io/a2a-java
+      - name: Copy published Javadocs
+        run: .github/scripts/copy-published-javadocs.sh docs/public docs/target/roq
       - name: Verify latest documentation alias
         run: |
           .github/scripts/create-latest-alias.sh docs/data/versions docs/target/roq

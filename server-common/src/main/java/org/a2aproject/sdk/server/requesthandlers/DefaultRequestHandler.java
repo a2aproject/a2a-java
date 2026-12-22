@@ -834,6 +834,19 @@ public class DefaultRequestHandler implements RequestHandler {
             }
             // Create queue with real taskId (no tempId parameter needed)
             queue = queueManager.createOrTap(queueTaskId);
+
+            // Store push notification config SYNCHRONOUSLY for new tasks before agent starts (mirrors streaming logic)
+            // This ensures config is available when MainEventBusProcessor sends push notifications,
+            // including for an agent that finishes before its first event is consumed here
+            // For existing tasks, config is stored in initMessageSend()
+            if (mss.task() == null && shouldAddPushInfo(params)) {
+                LOGGER.debug("Storing push notification config for new task {} EARLY (original taskId from params: {})",
+                        queueTaskId, params.message().taskId());
+                String version = context != null ? context.getRequestedProtocolVersion() : null;
+                pushConfigStore.setInfo(TaskPushNotificationConfig.builder(params.configuration().taskPushNotificationConfig())
+                        .taskId(queueTaskId).build(), version);
+            }
+
             resultAggregator = new ResultAggregator(mss.taskManager, null, executor, eventConsumerExecutor,
                             SECONDS.toNanos(reconciliationTimeoutSeconds));
 
@@ -890,16 +903,6 @@ public class DefaultRequestHandler implements RequestHandler {
 
             // No ID switching needed - agent uses context.getTaskId() which is the same as queue key
 
-            // Store push notification config for newly created tasks (mirrors streaming logic)
-            // Only for NEW tasks - existing tasks are handled by initMessageSend()
-            if (mss.task() == null && kind instanceof Task createdTask && shouldAddPushInfo(params)) {
-                LOGGER.debug("Storing push notification config for new task {} (original taskId from params: {})",
-                        createdTask.id(), params.message().taskId());
-                String version = context != null ? context.getRequestedProtocolVersion() : null;
-                pushConfigStore.setInfo(TaskPushNotificationConfig.builder(params.configuration().taskPushNotificationConfig())
-                        .taskId(createdTask.id()).build(), version);
-            }
-
             // Check if task requires immediate return (AUTH_REQUIRED)
             // AUTH_REQUIRED expects the client to receive it immediately and handle it out-of-band,
             // while the agent continues executing in the background
@@ -921,12 +924,26 @@ public class DefaultRequestHandler implements RequestHandler {
                 LOGGER.debug("DefaultRequestHandler: Entering blocking fire-and-forget handling for task {}", taskId.get());
 
                 try {
-                    // Step 1: Wait for agent to finish (with configurable timeout)
+                    // Step 1: Wait for agent to finish (with configurable timeout), or for the task to
+                    // reach AUTH_REQUIRED. The first event only decides requiresImmediateReturn above, but
+                    // an agent usually reports AUTH_REQUIRED later (after WORKING, say) and then keeps
+                    // running until the client completes the out-of-band authorization, which the client
+                    // cannot start before it receives this response.
                     boolean agentCompleted = true;
+                    boolean authRequiredWhileRunning = false;
                     if (agentFuture != null) {
                         try {
-                            agentFuture.get(agentCompletionTimeoutSeconds, SECONDS);
-                            LOGGER.debug("DefaultRequestHandler: Step 1 - Agent completed for task {}", taskId.get());
+                            CompletableFuture.anyOf(agentFuture, etai.authRequiredFuture())
+                                    .get(agentCompletionTimeoutSeconds, SECONDS);
+                            if (agentFuture.isDone()) {
+                                agentFuture.get();
+                                LOGGER.debug("DefaultRequestHandler: Step 1 - Agent completed for task {}", taskId.get());
+                            } else {
+                                agentCompleted = false;
+                                authRequiredWhileRunning = true;
+                                LOGGER.debug("DefaultRequestHandler: Step 1 - Task {} requires auth; agent continues in background",
+                                    taskId.get());
+                            }
                         } catch (java.util.concurrent.TimeoutException e) {
                             // Agent still running after timeout - that's fine, events already being processed
                             agentCompleted = false;
@@ -938,11 +955,15 @@ public class DefaultRequestHandler implements RequestHandler {
                     // Step 2: Close the queue to signal consumption can complete
                     // For fire-and-forget tasks, there's no final event, so we need to close the queue
                     // This allows EventConsumer.consumeAll() to exit
-                    queue.close(false, false);  // graceful close, don't notify parent yet
-                    LOGGER.debug("DefaultRequestHandler: Step 2 - Closed queue for task {} to allow consumption completion", taskId.get());
+                    // Skipped (with Step 3) when the task requires auth: as for requiresImmediateReturn, the
+                    // agent keeps running and its later events must still reach the queue's consumers.
+                    if (!authRequiredWhileRunning) {
+                        queue.close(false, false);  // graceful close, don't notify parent yet
+                        LOGGER.debug("DefaultRequestHandler: Step 2 - Closed queue for task {} to allow consumption completion", taskId.get());
+                    }
 
                     // Step 3: Wait for consumption to complete (now that queue is closed)
-                    if (etai.consumptionFuture() != null) {
+                    if (!authRequiredWhileRunning && etai.consumptionFuture() != null) {
                         etai.consumptionFuture().get(consumptionCompletionTimeoutSeconds, SECONDS);
                         LOGGER.debug("DefaultRequestHandler: Step 3 - Consumption completed for task {}", taskId.get());
                     }

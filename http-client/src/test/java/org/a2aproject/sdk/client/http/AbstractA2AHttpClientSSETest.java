@@ -19,6 +19,7 @@ import org.mockserver.integration.ClientAndServer;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -55,6 +56,40 @@ public abstract class AbstractA2AHttpClientSSETest {
 
     private String getBaseUrl() {
         return "http://localhost:" + mockServer.getPort();
+    }
+
+    @Test
+    public void completedResponseCancellationDoesNotBreakNextRequest() throws Exception {
+        mockServer.when(request().withMethod("POST").withPath("/json"))
+                .respond(response().withStatusCode(200).withHeader("Content-Type", "application/json")
+                        .withBody("{\"error\":\"rejected\"}"));
+
+        for (int i = 0; i < 30; i++) {
+            CountDownLatch received = new CountDownLatch(1);
+            CountDownLatch published = new CountDownLatch(1);
+            AtomicReference<CompletableFuture<Void>> future = new AtomicReference<>();
+            AtomicReference<String> body = new AtomicReference<>();
+            AtomicReference<Throwable> error = new AtomicReference<>();
+            future.set(client.createPost().url(getBaseUrl() + "/json").body("{}")
+                    .postAsyncSSE(event -> {
+                        body.set(event.data());
+                        received.countDown();
+                        try {
+                            if (published.await(5, TimeUnit.SECONDS)) {
+                                future.get().cancel(true);
+                            }
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }, failure -> {
+                        error.set(failure);
+                        received.countDown();
+                    }, received::countDown));
+            published.countDown();
+            assertTrue(received.await(5, TimeUnit.SECONDS), "Response " + i + " timed out");
+            assertNull(error.get(), "Response " + i + " failed");
+            assertEquals("{\"error\":\"rejected\"}", body.get(), "Response " + i + " completed without its body");
+        }
     }
 
     @Test

@@ -24,6 +24,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockserver.model.HttpRequest.request;
 import static org.mockserver.model.HttpResponse.response;
 
+import com.google.gson.Gson;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.time.Instant;
@@ -41,13 +44,14 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.logging.SimpleFormatter;
 import java.util.logging.StreamHandler;
-
-import com.google.gson.Gson;
 import org.a2aproject.sdk.client.transport.spi.PostRedirectPolicy;
 import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallContext;
 import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallInterceptor;
 import org.a2aproject.sdk.client.transport.spi.interceptors.ClientRoutingInterceptor;
 import org.a2aproject.sdk.client.transport.spi.interceptors.PayloadAndHeaders;
+import org.a2aproject.sdk.client.transport.spi.interceptors.auth.AuthInterceptor;
+import org.a2aproject.sdk.client.transport.spi.interceptors.auth.InMemoryContextCredentialService;
+import org.a2aproject.sdk.grpc.CancelTaskRequest;
 import org.a2aproject.sdk.grpc.GetExtendedAgentCardRequestOrBuilder;
 import org.a2aproject.sdk.grpc.ListTaskPushNotificationConfigsRequest;
 import org.a2aproject.sdk.grpc.ListTasksRequest;
@@ -69,6 +73,7 @@ import org.a2aproject.sdk.spec.FileWithBytes;
 import org.a2aproject.sdk.spec.FileWithUri;
 import org.a2aproject.sdk.spec.GetExtendedAgentCardParams;
 import org.a2aproject.sdk.spec.GetTaskPushNotificationConfigParams;
+import org.a2aproject.sdk.spec.HTTPAuthSecurityScheme;
 import org.a2aproject.sdk.spec.ListTaskPushNotificationConfigsParams;
 import org.a2aproject.sdk.spec.ListTaskPushNotificationConfigsResult;
 import org.a2aproject.sdk.spec.ListTasksParams;
@@ -76,6 +81,7 @@ import org.a2aproject.sdk.spec.Message;
 import org.a2aproject.sdk.spec.MessageSendConfiguration;
 import org.a2aproject.sdk.spec.MessageSendParams;
 import org.a2aproject.sdk.spec.Part;
+import org.a2aproject.sdk.spec.SecurityRequirement;
 import org.a2aproject.sdk.spec.StreamingEventKind;
 import org.a2aproject.sdk.spec.Task;
 import org.a2aproject.sdk.spec.TaskIdParams;
@@ -89,8 +95,11 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockserver.integration.ClientAndServer;
 import org.mockserver.matchers.MatchType;
+import org.mockserver.model.HttpRequest;
 import org.mockserver.model.JsonBody;
 
 public class RestTransportTest {
@@ -173,6 +182,19 @@ public class RestTransportTest {
     }
 
     @Test
+    public void configuredAuthenticationDisablesRedirects() {
+        server.when(request().withMethod("POST").withPath("/agent-a/tasks/task-1:cancel"))
+                .respond(response().withStatusCode(307).withHeader("Location", "http://localhost:4001/agent-b"));
+        AuthInterceptor auth = new AuthInterceptor((destination, scheme, context) -> null);
+
+        try (RestTransport transport = new RestTransport(null, CARD,
+                new AgentInterface("HTTP+JSON", "http://localhost:4001/agent-a"), List.of(auth), true)) {
+            assertThrows(A2AClientException.class, () -> transport.cancelTask(new CancelTaskParams("task-1"), null));
+        }
+        assertEquals(0, server.retrieveRecordedRequests(request().withPath("/agent-b")).length);
+    }
+
+    @Test
     public void interceptorCredentialsDisableRedirectsAndWarnOnce() {
         ClientCallInterceptor credentials = new ClientCallInterceptor() {
             @Override
@@ -229,6 +251,122 @@ public class RestTransportTest {
         assertEquals(0, server.retrieveRecordedRequests(request().withPath("/agent-b")).length);
     }
 
+    private AgentCard authenticatedCard() {
+        return AgentCard.builder(CARD)
+                .securityRequirements(List.of(SecurityRequirement.builder().scheme("bearer", List.of()).build()))
+                .securitySchemes(Map.of("bearer", new HTTPAuthSecurityScheme(null, "bearer", "Bearer")))
+                .build();
+    }
+
+    @Test
+    public void customInterceptorReceivesCredentialDestination() throws Exception {
+        String endpoint = "http://localhost:4001/agent";
+        AtomicReference<String> observed = new AtomicReference<String>();
+        ClientCallInterceptor interceptor = new ClientCallInterceptor() {
+            @Override
+            public PayloadAndHeaders intercept(String method, Object payload, Map<String, String> headers,
+                    AgentCard card, ClientCallContext context, String tenant) {
+                throw new AssertionError("destination-aware overload must be used");
+            }
+
+            @Override
+            public PayloadAndHeaders intercept(String destination, String method, Object payload,
+                    Map<String, String> headers, AgentCard card, ClientCallContext context, String tenant) {
+                observed.set(destination);
+                return new PayloadAndHeaders(payload, headers);
+            }
+        };
+        server.when(request().withMethod("POST").withPath("/agent/tenant-a/tasks/task-1:cancel"))
+                .respond(response().withStatusCode(200).withBody(CANCEL_TASK_TEST_RESPONSE));
+        RestTransport transport = new RestTransport(null, CARD, new AgentInterface("HTTP+JSON", endpoint, "tenant-a"),
+                List.of(interceptor));
+        transport.cancelTask(new CancelTaskParams("task-1"), null);
+        assertEquals(endpoint, observed.get());
+    }
+
+    @Test
+    public void credentialsUseTheEffectiveTenant() throws Exception {
+        String endpoint = "http://localhost:4001/agent";
+        InMemoryContextCredentialService credentials = new InMemoryContextCredentialService();
+        credentials.setTenantCredential(endpoint, "tenant-a", "session", "bearer", "token-a");
+        credentials.setTenantCredential(endpoint, "tenant-b", "session", "bearer", "token-b");
+        ClientCallContext context = new ClientCallContext(Map.of("sessionId", "session"), Map.of());
+        HttpRequest tenantARequest = request().withMethod("POST").withPath("/agent/tenant-a/tasks/task-1:cancel");
+        HttpRequest tenantBRequest = request().withMethod("POST").withPath("/agent/tenant-b/tasks/task-1:cancel");
+        server.when(tenantARequest).respond(response().withStatusCode(200).withBody(CANCEL_TASK_TEST_RESPONSE));
+        server.when(tenantBRequest).respond(response().withStatusCode(200).withBody(CANCEL_TASK_TEST_RESPONSE));
+        RestTransport transport = new RestTransport(null, authenticatedCard(), new AgentInterface("HTTP+JSON", endpoint, "tenant-a",
+                AgentInterface.CURRENT_PROTOCOL_VERSION), List.of(new AuthInterceptor(credentials)));
+
+        transport.cancelTask(new CancelTaskParams("task-1"), context);
+        transport.cancelTask(new CancelTaskParams("task-1", "tenant-b", Map.of()), context);
+
+        assertEquals("Bearer token-a", server.retrieveRecordedRequests(tenantARequest)[0].getFirstHeader("Authorization"));
+        assertEquals("Bearer token-b", server.retrieveRecordedRequests(tenantBRequest)[0].getFirstHeader("Authorization"));
+    }
+
+    @Test
+    public void cancelTaskUsesInterceptedIdWithRoutedTenantCredentials() throws Exception {
+        String endpoint = "http://localhost:4001";
+        InMemoryContextCredentialService credentials = new InMemoryContextCredentialService();
+        credentials.setTenantCredential(endpoint, "routed", "session", "bearer", "tenant-token");
+        ClientRoutingInterceptor router = new ClientRoutingInterceptor() {
+            @Override
+            public String routeTenant(@Nullable String destination, String method, @Nullable String tenant,
+                    @Nullable AgentCard card, @Nullable ClientCallContext context) {
+                return "routed";
+            }
+        };
+        ClientCallInterceptor interceptor = new ClientCallInterceptor() {
+            @Override
+            public PayloadAndHeaders intercept(String method, Object payload, Map<String, String> headers,
+                    @Nullable AgentCard card, @Nullable ClientCallContext context, @Nullable String tenant) {
+                CancelTaskRequest.Builder request = (CancelTaskRequest.Builder) payload;
+                return new PayloadAndHeaders(request.setId("replacement").build(), headers);
+            }
+        };
+        HttpRequest expected = request().withMethod("POST").withPath("/routed/tasks/replacement:cancel");
+        server.when(expected).respond(response().withStatusCode(200).withBody(CANCEL_TASK_TEST_RESPONSE));
+        RestTransport transport = new RestTransport(null, authenticatedCard(), new AgentInterface("HTTP+JSON", endpoint),
+                List.of(new AuthInterceptor(credentials), interceptor, router));
+
+        transport.cancelTask(new CancelTaskParams("original"), new ClientCallContext(Map.of("sessionId", "session"), Map.of()));
+
+        HttpRequest sent = server.retrieveRecordedRequests(expected)[0];
+        assertEquals("Bearer tenant-token", sent.getFirstHeader("Authorization"));
+        JsonObject body = JsonParser.parseString(sent.getBodyAsString()).getAsJsonObject();
+        assertEquals("routed", body.get("tenant").getAsString());
+        assertEquals("replacement", body.get("id").getAsString());
+    }
+
+    @Test
+    public void credentialsUseNormalizedHostnameAndBasePath() throws Exception {
+        String endpoint = "http://LOCALHOST.:4001/agent/";
+        InMemoryContextCredentialService credentials = new InMemoryContextCredentialService();
+        credentials.setCredential("http://localhost:4001/agent", "session", "bearer", "token");
+        HttpRequest request = request().withMethod("POST").withPath("/agent/tasks/task-1:cancel");
+        server.when(request).respond(response().withStatusCode(200).withBody(CANCEL_TASK_TEST_RESPONSE));
+        RestTransport transport = new RestTransport(null, authenticatedCard(), new AgentInterface("HTTP+JSON", endpoint, null,
+                AgentInterface.CURRENT_PROTOCOL_VERSION), List.of(new AuthInterceptor(credentials)));
+        transport.cancelTask(new CancelTaskParams("task-1"), new ClientCallContext(Map.of("sessionId", "session"), Map.of()));
+        assertEquals("Bearer token", server.retrieveRecordedRequests(request)[0].getFirstHeader("Authorization"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"../../other", "id?other", "id/other", ".."})
+    public void rejectsUnsafeTaskIdsBeforeCredentialLookup(String id) {
+        AtomicInteger lookups = new AtomicInteger();
+        AuthInterceptor auth = new AuthInterceptor((destination, scheme, context) -> {
+            lookups.incrementAndGet();
+            return "secret";
+        });
+        RestTransport transport = new RestTransport(null, authenticatedCard(),
+                new AgentInterface("HTTP+JSON", "http://localhost:4001"), List.of(auth));
+        assertThrows(org.a2aproject.sdk.spec.InvalidParamsError.class,
+                () -> transport.getTask(new TaskQueryParams(id, null, "tenant"), null));
+        assertEquals(0, lookups.get());
+    }
+
     @Test
     public void acceptsAtSignInTaskId() throws Exception {
         server.when(request().withMethod("GET").withPath("/tasks/job@east"))
@@ -280,9 +418,30 @@ public class RestTransportTest {
         server.when(extendedCardRequest).respond(response().withStatusCode(200).withBody(new Gson().toJson(CARD)));
 
         String endpoint = "http://localhost:4001";
+        InMemoryContextCredentialService credentials = new InMemoryContextCredentialService();
+        credentials.setTenantCredential(endpoint, "original", "session", "bearer", "original-token");
+        credentials.setTenantCredential(endpoint, "intercepted", "session", "bearer", "intercepted-token");
+        ClientCallContext context = new ClientCallContext(Map.of("sessionId", "session"), Map.of());
         AgentInterface agentInterface = new AgentInterface("HTTP+JSON", endpoint);
-        RestTransport client = new RestTransport(null, CARD, agentInterface, List.of(interceptor));
-        assertEquals(CARD.name(), client.getExtendedAgentCard(new GetExtendedAgentCardParams("original"), null).name());
+        AtomicInteger signerCalls = new AtomicInteger();
+        ClientCallInterceptor signer = new ClientCallInterceptor() {
+            @Override
+            public PayloadAndHeaders intercept(String methodName, Object payload, Map<String, String> headers,
+                    AgentCard agentCard, ClientCallContext clientCallContext, String tenant) {
+                assertEquals(1, signerCalls.incrementAndGet());
+                HashMap<String,String> signed = new HashMap<>(headers);
+                signed.put("X-Signed-Authorization", headers.get("Authorization"));
+                return new PayloadAndHeaders(payload, signed);
+            }
+        };
+        RestTransport client = new RestTransport(null, authenticatedCard(), agentInterface,
+                List.of(new AuthInterceptor(credentials), interceptor, signer));
+
+        assertEquals(CARD.name(), client.getExtendedAgentCard(new GetExtendedAgentCardParams("original"), context).name());
+        assertEquals("Bearer intercepted-token",
+                server.retrieveRecordedRequests(extendedCardRequest)[0].getFirstHeader("Authorization"));
+        assertEquals("Bearer intercepted-token",
+                server.retrieveRecordedRequests(extendedCardRequest)[0].getFirstHeader("X-Signed-Authorization"));
     }
 
     @Test
@@ -478,6 +637,54 @@ public class RestTransportTest {
      * Test of getTask method, of class JSONRestTransport.
      */
     @Test
+    public void getTaskIncludesZeroHistoryLength() throws Exception {
+        AtomicReference<Object> capturedPayload = new AtomicReference<>();
+        AtomicReference<String> capturedTenant = new AtomicReference<>();
+        ClientCallInterceptor capturingInterceptor = new ClientCallInterceptor() {
+            @Override
+            public PayloadAndHeaders intercept(String methodName, Object payload,
+                    java.util.Map<String, String> headers, AgentCard agentCard,
+                    ClientCallContext clientCallContext, @Nullable String tenant) {
+                capturedPayload.set(payload);
+                capturedTenant.set(tenant);
+                return new PayloadAndHeaders(payload, headers);
+            }
+        };
+        this.server.when(
+                request()
+                        .withMethod("GET")
+                        .withPath("/acme/tasks/de38c76d-d54c-436c-8b9f-4c2703648d64")
+                        .withQueryStringParameter("historyLength", "0")
+        ).respond(response().withStatusCode(200).withBody(GET_TASK_TEST_RESPONSE));
+
+        AgentInterface agentInterface = new AgentInterface("HTTP+JSON", "http://localhost:4001");
+        RestTransport instance = new RestTransport(null, CARD, agentInterface, List.of(capturingInterceptor));
+        Task task = instance.getTask(new TaskQueryParams("de38c76d-d54c-436c-8b9f-4c2703648d64", 0, "acme"), null);
+        assertEquals("de38c76d-d54c-436c-8b9f-4c2703648d64", task.id());
+        org.a2aproject.sdk.grpc.GetTaskRequest proto =
+                ((org.a2aproject.sdk.grpc.GetTaskRequest.Builder) capturedPayload.get()).build();
+        assertTrue(proto.hasHistoryLength());
+        assertEquals(0, proto.getHistoryLength());
+        assertEquals("acme", capturedTenant.get());
+    }
+
+    @Test
+    public void getTaskOmitsUnsetHistoryLength() throws Exception {
+        var requestMatcher = request()
+                .withMethod("GET")
+                .withPath("/tasks/de38c76d-d54c-436c-8b9f-4c2703648d64");
+        this.server.when(requestMatcher)
+                .respond(response().withStatusCode(200).withBody(GET_TASK_TEST_RESPONSE));
+
+        RestTransport instance = new RestTransport(CARD);
+        instance.getTask(new TaskQueryParams("de38c76d-d54c-436c-8b9f-4c2703648d64"), null);
+
+        var requests = this.server.retrieveRecordedRequests(requestMatcher);
+        assertEquals(1, requests.length);
+        assertTrue(requests[0].getQueryStringParameterList().isEmpty());
+    }
+
+    @Test
     public void testGetTask() throws Exception {
         this.server.when(
                 request()
@@ -532,12 +739,9 @@ public class RestTransportTest {
      */
     @Test
     public void testSendMessageStreaming() throws Exception {
-        this.server.when(
-                request()
-                        .withMethod("POST")
-                        .withPath("/message:stream")
-                        .withBody(JsonBody.json(SEND_MESSAGE_STREAMING_TEST_REQUEST, MatchType.ONLY_MATCHING_FIELDS))
-        )
+        HttpRequest streamingRequest = request().withMethod("POST").withPath("/tenant-b/message:stream");
+        this.server.when(streamingRequest
+                        .withBody(JsonBody.json(SEND_MESSAGE_STREAMING_TEST_REQUEST, MatchType.ONLY_MATCHING_FIELDS)))
                 .respond(
                         response()
                                 .withStatusCode(200)
@@ -545,7 +749,19 @@ public class RestTransportTest {
                                 .withBody(SEND_MESSAGE_STREAMING_TEST_RESPONSE)
                 );
 
-        RestTransport client = new RestTransport(CARD);
+        String endpoint = "http://localhost:4001";
+        InMemoryContextCredentialService credentials = new InMemoryContextCredentialService();
+        credentials.setTenantCredential(endpoint, "tenant-b", "session", "bearer", "token-b");
+        ClientRoutingInterceptor router = new ClientRoutingInterceptor() {
+            @Override
+            public String routeTenant(String destination, String method, String tenant, AgentCard card,
+                    ClientCallContext context) {
+                assertEquals("tenant-a", tenant);
+                return "tenant-b";
+            }
+        };
+        RestTransport client = new RestTransport(null, authenticatedCard(), new AgentInterface("HTTP+JSON", endpoint, "tenant-a"),
+                List.of(new AuthInterceptor(credentials), router));
         Message message = Message.builder()
                 .role(Message.Role.ROLE_USER)
                 .parts(Collections.singletonList(new TextPart("tell me some jokes")))
@@ -568,7 +784,8 @@ public class RestTransportTest {
         };
         Consumer<Throwable> errorHandler = error -> {
         };
-        client.sendMessageStreaming(params, eventHandler, errorHandler, null);
+        ClientCallContext context = new ClientCallContext(Map.of("sessionId", "session"), Map.of());
+        client.sendMessageStreaming(params, eventHandler, errorHandler, context);
 
         boolean eventReceived = latch.await(10, TimeUnit.SECONDS);
         assertTrue(eventReceived);
@@ -576,6 +793,10 @@ public class RestTransportTest {
         assertEquals("task", receivedEvent.get().kind());
         Task task = (Task) receivedEvent.get();
         assertEquals("2", task.id());
+        HttpRequest received = server.retrieveRecordedRequests(streamingRequest)[0];
+        assertEquals("Bearer token-b", received.getFirstHeader("Authorization"));
+        assertEquals("tenant-b", JsonParser.parseString(received.getBodyAsString())
+                .getAsJsonObject().get("tenant").getAsString());
     }
 
     /**

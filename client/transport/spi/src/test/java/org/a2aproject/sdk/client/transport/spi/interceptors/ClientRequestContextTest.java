@@ -123,12 +123,12 @@ class ClientRequestContextTest {
         ClientCallContext context = new CustomContext();
         CredentialService credentials = new CredentialService() {
             @Override
-            public @Nullable String getCredential(String scheme, @Nullable ClientCallContext callContext) {
+            public @Nullable String getCredential(String destination, String scheme, @Nullable ClientCallContext callContext) {
                 throw new AssertionError("Tenant-aware lookup expected");
             }
 
             @Override
-            public @Nullable String getCredential(String scheme, @Nullable String tenant,
+            public @Nullable String getCredential(String destination, @Nullable String tenant, String scheme,
                     @Nullable ClientCallContext callContext) {
                 assertSame(context, callContext);
                 assertEquals("custom", ((CustomContext) callContext).customValue());
@@ -145,14 +145,14 @@ class ClientRequestContextTest {
         AtomicBoolean overridden = new AtomicBoolean();
         AuthInterceptor interceptor = new AuthInterceptor(credentials) {
             @Override
-            public PayloadAndHeaders intercept(String method, Object payload, Map<String, String> headers,
+            public PayloadAndHeaders intercept(@Nullable String destination, String method, Object payload, Map<String, String> headers,
                     @Nullable AgentCard agent, @Nullable ClientCallContext callContext, @Nullable String tenant) {
                 overridden.set(true);
-                return super.intercept(method, payload, headers, agent, callContext, tenant);
+                return super.intercept(destination, method, payload, headers, agent, callContext, tenant);
             }
         };
         ClientRequestInterceptors.RoutedRequest request = ClientRequestInterceptors.apply(new ClientRequestInterceptors.Request(
-                List.of(interceptor), null, "GetTask", "tenant-a", null,
+                List.of(interceptor), "http://agent", "GetTask", "tenant-a", null,
                 GetTaskRequest.newBuilder(), RequestTenant::setOnBuilder, RequestTenant::canonicalizeUnchanged, null, card, context));
         assertTrue(overridden.get());
         assertEquals("Bearer token", request.payloadAndHeaders().getHeaders().get("Authorization"));
@@ -202,10 +202,10 @@ class ClientRequestContextTest {
     @Test
     void inMemoryCredentialsHandleNullAndExistingContexts() {
         InMemoryContextCredentialService credentials = new InMemoryContextCredentialService();
-        credentials.setCredential("session", "scheme", "secret");
-        assertNull(credentials.getCredential("scheme", "tenant-a", null));
+        credentials.setTenantCredential("http://agent", "tenant-a", "session", "scheme", "secret");
+        assertNull(credentials.getCredential("http://agent", "tenant-a", "scheme", null));
         ClientCallContext context = new ClientCallContext(Map.of("sessionId", "session"), Map.of());
-        assertEquals("secret", credentials.getCredential("scheme", "tenant-a", context));
+        assertEquals("secret", credentials.getCredential("http://agent", "tenant-a", "scheme", context));
     }
 
     private static final class CustomContext extends ClientCallContext {

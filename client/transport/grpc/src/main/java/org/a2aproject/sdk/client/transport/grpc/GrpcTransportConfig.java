@@ -1,10 +1,14 @@
 package org.a2aproject.sdk.client.transport.grpc;
 
+import java.util.Optional;
 import java.util.function.Function;
 
+import org.a2aproject.sdk.client.transport.grpc.binding.GrpcTargetBinding;
 import org.a2aproject.sdk.client.transport.spi.ClientTransportConfig;
+import org.a2aproject.sdk.spec.AgentInterface;
 import org.a2aproject.sdk.util.Assert;
 import io.grpc.Channel;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Configuration for the gRPC transport protocol.
@@ -13,9 +17,9 @@ import io.grpc.Channel;
  * communication with A2A agents. Unlike other transports, gRPC requires a channel factory
  * to be explicitly provided - there is no default implementation.
  * <p>
- * <b>Channel Factory Requirement:</b> You must provide a {@code Function<String, Channel>}
- * that creates gRPC channels from agent URLs. This gives you full control over channel
- * configuration including connection pooling, TLS, load balancing, and interceptors.
+ * <b>Channel Factory Requirement:</b> Provide a channel factory or a trusted channel binding
+ * factory. Both let the application configure connection pooling, TLS, load balancing, and
+ * interceptors. SDK-managed authentication requires a trusted channel binding factory.
  * <p>
  * <b>Basic usage with ManagedChannel:</b>
  * <pre>{@code
@@ -66,12 +70,21 @@ import io.grpc.Channel;
  * };
  * }</pre>
  * <p>
- * <b>With interceptors:</b>
+ * <b>With SDK-managed authentication:</b>
  * <pre>{@code
+ * String approvedTarget = "dns:///agent.example:443"; // From application configuration
+ * ManagedChannel channel = ManagedChannelBuilder.forTarget(approvedTarget)
+ *     .useTransportSecurity()
+ *     .build();
+ *
  * GrpcTransportConfig config = new GrpcTransportConfigBuilder()
- *     .channelFactory(channelFactory)
- *     .addInterceptor(new LoggingInterceptor())
- *     .addInterceptor(new AuthInterceptor(credentialService))
+ *     .channelBindingFactory(target -> {
+ *         if (!approvedTarget.equals(target.url())) {
+ *             throw new IllegalArgumentException("Untrusted gRPC target");
+ *         }
+ *         return new GrpcTargetBinding(channel, "agent-production", channel.authority());
+ *     })
+ *     .credentialService(credentialService) // Provision credentials for "agent-production"
  *     .build();
  * }</pre>
  * <p>
@@ -86,7 +99,34 @@ import io.grpc.Channel;
  */
 public class GrpcTransportConfig extends ClientTransportConfig<GrpcTransport> {
 
-    private final Function<String, Channel> channelFactory;
+    private final @Nullable Function<String, Channel> channelFactory;
+    private @Nullable Function<AgentInterface, GrpcTargetBinding> bindingFactory;
+    private boolean allowInsecureAuthentication;
+    private boolean applicationManagedAuthentication;
+
+    void setBindingFactory(Function<AgentInterface, GrpcTargetBinding> factory) {
+        this.bindingFactory = factory;
+    }
+
+    @Nullable Function<AgentInterface, GrpcTargetBinding> getBindingFactory() {
+        return bindingFactory;
+    }
+
+    void setApplicationManagedAuthentication(boolean enabled) {
+        this.applicationManagedAuthentication = enabled;
+    }
+
+    boolean isApplicationManagedAuthentication() {
+        return applicationManagedAuthentication;
+    }
+
+    void setAllowInsecureAuthentication(boolean allow) {
+        this.allowInsecureAuthentication = allow;
+    }
+
+    boolean isInsecureAuthenticationAllowed() {
+        return allowInsecureAuthentication;
+    }
 
     /**
      * Create a gRPC transport configuration with a custom channel factory.
@@ -101,12 +141,17 @@ public class GrpcTransportConfig extends ClientTransportConfig<GrpcTransport> {
         this.channelFactory = channelFactory;
     }
 
+    /** Configuration backed exclusively by a trusted binding factory. */
+    GrpcTransportConfig() {
+        this.channelFactory = null;
+    }
+
     /**
      * Get the configured channel factory.
      *
-     * @return the channel factory function
+     * @return the channel factory, or an empty optional for a binding-only configuration
      */
-    public Function<String, Channel> getChannelFactory() {
-        return this.channelFactory;
+    public Optional<Function<String, Channel>> getChannelFactory() {
+        return Optional.ofNullable(this.channelFactory);
     }
 }

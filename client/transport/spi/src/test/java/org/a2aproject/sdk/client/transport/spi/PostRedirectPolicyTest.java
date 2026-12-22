@@ -14,8 +14,12 @@ import java.util.logging.Level;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 
+import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallContext;
+import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallInterceptor;
 import org.a2aproject.sdk.client.transport.spi.interceptors.PayloadAndHeaders;
+import org.a2aproject.sdk.client.transport.spi.interceptors.auth.AuthInterceptor;
 import org.a2aproject.sdk.spec.A2AClientException;
+import org.a2aproject.sdk.spec.AgentCard;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -70,6 +74,39 @@ class PostRedirectPolicyTest {
     }
 
     @Test
+    void managedAuthenticationDisablesRedirectsAndWarnsOnceWhenBound() {
+        PostRedirectPolicy base = new PostRedirectPolicy(true, Set.of("Authorization"));
+        AuthInterceptor authentication = new AuthInterceptor((destination, scheme, context) -> null) {};
+        PostRedirectPolicy bound = base.withInterceptors(List.of(authentication));
+        PayloadAndHeaders allowlisted = request(Map.of("Authorization", "Bearer example-token"));
+
+        assertEquals(1, records.size());
+        assertEquals(Level.WARNING, records.get(0).getLevel());
+        assertEquals("Requested POST redirects disabled by SDK-managed authentication", records.get(0).getMessage());
+        assertFalse(bound.allows(allowlisted));
+        assertFalse(bound.allows(request(Map.of())));
+        assertSame(bound, bound.withInterceptors(List.of(authentication)));
+        assertEquals(1, records.size());
+    }
+
+    @Test
+    void ordinaryInterceptorsRetainTheHeaderPolicy() {
+        PostRedirectPolicy base = new PostRedirectPolicy(true, Set.of("X-Custom"));
+        PostRedirectPolicy bound = base.withInterceptors(List.of(new ClientCallInterceptor() {
+            @Override
+            public PayloadAndHeaders intercept(String method, Object payload, Map<String, String> headers,
+                    @Nullable AgentCard card, @Nullable ClientCallContext context, @Nullable String tenant) {
+                return new PayloadAndHeaders(payload, headers);
+            }
+        }));
+
+        assertTrue(base.withInterceptors(null).allows(request(Map.of())));
+        assertTrue(bound.allows(request(Map.of("X-Custom", "value"))));
+        assertFalse(bound.allows(request(Map.of("X-Other", "value"))));
+        assertFalse(new PostRedirectPolicy(false).withInterceptors(List.of()).allows(request(Map.of())));
+    }
+
+    @Test
     void allowlistedHeadersMatchIgnoringCase() {
         PostRedirectPolicy policy = new PostRedirectPolicy(true);
 
@@ -92,16 +129,24 @@ class PostRedirectPolicyTest {
     }
 
     @Test
-    void allowingCredentialHeadersLogsAWarning() {
-        new PostRedirectPolicy(true, Set.of("X-Tenant-Hint", "authorization", "Cookie"));
+    void allowingCredentialHeadersLogsOnceWhenRedirectsArePermitted() {
+        PostRedirectPolicy policy = new PostRedirectPolicy(true, Set.of("X-Tenant-Hint", "authorization", "Cookie"))
+                .withInterceptors(List.of());
+        PayloadAndHeaders redirectable = request(Map.of("Authorization", "Bearer example-token"));
+
+        assertTrue(records.isEmpty());
+        assertTrue(policy.allows(redirectable));
+        assertTrue(policy.allows(redirectable));
 
         assertEquals(1, records.size());
         assertEquals(Level.WARNING, records.get(0).getLevel());
         assertEquals("Credential headers allowed on POST redirects: authorization, cookie", records.get(0).getMessage());
 
         records.clear();
-        new PostRedirectPolicy(false, Set.of("Authorization"));
-        new PostRedirectPolicy(true, Set.of("X-Tenant-Hint"));
+        AuthInterceptor authentication = new AuthInterceptor((destination, scheme, context) -> null);
+        assertFalse(new PostRedirectPolicy(false, Set.of("Authorization"))
+                .withInterceptors(List.of(authentication)).allows(redirectable));
+        assertTrue(new PostRedirectPolicy(true, Set.of("X-Tenant-Hint")).allows(request(Map.of())));
         assertTrue(records.isEmpty());
     }
 

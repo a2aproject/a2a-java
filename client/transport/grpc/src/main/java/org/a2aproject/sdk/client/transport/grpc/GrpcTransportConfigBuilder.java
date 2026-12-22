@@ -1,10 +1,16 @@
 package org.a2aproject.sdk.client.transport.grpc;
 
+import java.util.ArrayList;
 import java.util.function.Function;
 
-import org.a2aproject.sdk.client.transport.spi.ClientTransportConfigBuilder;
-import org.a2aproject.sdk.util.Assert;
 import io.grpc.Channel;
+import org.a2aproject.sdk.client.transport.grpc.binding.GrpcTargetBinding;
+import org.a2aproject.sdk.client.transport.spi.ClientTransportConfigBuilder;
+import org.a2aproject.sdk.client.transport.spi.interceptors.ClientCallInterceptor;
+import org.a2aproject.sdk.client.transport.spi.interceptors.auth.AuthInterceptor;
+import org.a2aproject.sdk.client.transport.spi.interceptors.auth.CredentialService;
+import org.a2aproject.sdk.spec.AgentInterface;
+import org.a2aproject.sdk.util.Assert;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -148,12 +154,39 @@ import org.jspecify.annotations.Nullable;
 public class GrpcTransportConfigBuilder extends ClientTransportConfigBuilder<GrpcTransportConfig, GrpcTransportConfigBuilder> {
 
     private @Nullable Function<String, Channel> channelFactory;
+    private @Nullable Function<AgentInterface, GrpcTargetBinding> bindingFactory;
+    private boolean allowInsecureAuthentication;
+    private boolean applicationManagedAuthentication;
+    private @Nullable CredentialService credentialService;
+
+    /** Configure the destination-aware service used to obtain call credentials. */
+    public GrpcTransportConfigBuilder credentialService(CredentialService service) {
+        this.credentialService = Assert.checkNotNullParam("service", service);
+        return this;
+    }
+
+    /** Configure trusted per-target channel bindings. Unknown targets must be rejected by the factory. */
+    public GrpcTransportConfigBuilder channelBindingFactory(Function<AgentInterface, GrpcTargetBinding> factory) {
+        this.bindingFactory = Assert.checkNotNullParam("factory", factory);
+        return this;
+    }
+
+    /** Use the configured channel for authentication, such as mTLS or a channel interceptor. */
+    public GrpcTransportConfigBuilder applicationManagedAuthentication(boolean enabled) {
+        this.applicationManagedAuthentication = enabled;
+        return this;
+    }
+
+    /** Allow credentials over insecure channels, intended only for controlled test environments. */
+    public GrpcTransportConfigBuilder allowInsecureAuthentication(boolean allow) {
+        this.allowInsecureAuthentication = allow;
+        return this;
+    }
 
     /**
      * Set the channel factory for creating gRPC channels.
      * <p>
-     * <b>This method is required</b> - {@link #build()} will throw {@link IllegalStateException}
-     * if the channel factory is not set.
+     * Configure this factory or a trusted channel binding factory.
      * <p>
      * The factory function receives the agent's URL (e.g., "http://localhost:9999") and must
      * return a configured {@link Channel}. You are responsible for:
@@ -191,19 +224,41 @@ public class GrpcTransportConfigBuilder extends ClientTransportConfigBuilder<Grp
     /**
      * Build the gRPC transport configuration.
      * <p>
-     * The channel factory must have been set via {@link #channelFactory(Function)} before
-     * calling this method. Any configured interceptors are transferred to the configuration.
+     * Configure exactly one channel factory or trusted channel binding factory. Any configured interceptors are transferred to the configuration.
      *
      * @return the configured gRPC transport configuration
-     * @throws IllegalStateException if the channel factory was not set
+     * @throws IllegalStateException if the factory or authentication configuration is invalid
      */
     @Override
     public GrpcTransportConfig build() {
-        if (channelFactory == null) {
-            throw new IllegalStateException("channelFactory must be set");
+        if (channelFactory == null && bindingFactory == null) {
+            throw new IllegalStateException("A channel factory or trusted channel binding factory must be set");
         }
-        GrpcTransportConfig config = new GrpcTransportConfig(channelFactory);
-        config.setInterceptors(interceptors);
+        if (channelFactory != null && bindingFactory != null) {
+            throw new IllegalStateException("Configure either a gRPC channel factory or a trusted channel binding factory");
+        }
+        GrpcTransportConfig config = channelFactory == null
+                ? new GrpcTransportConfig() : new GrpcTransportConfig(channelFactory);
+        if (bindingFactory != null) {
+            config.setBindingFactory(bindingFactory);
+        }
+        config.setAllowInsecureAuthentication(allowInsecureAuthentication);
+        config.setApplicationManagedAuthentication(applicationManagedAuthentication);
+        ArrayList<ClientCallInterceptor> configuredInterceptors = new ArrayList<>(interceptors);
+        long authCount = configuredInterceptors.stream().filter(AuthInterceptor.class::isInstance).count();
+        if (authCount > 1 || (authCount != 0 && credentialService != null)) {
+            throw new IllegalStateException("Configure exactly one gRPC authentication source");
+        }
+        if (applicationManagedAuthentication && (authCount != 0 || credentialService != null)) {
+            throw new IllegalStateException("Application-managed gRPC authentication cannot be combined with SDK-managed authentication");
+        }
+        if ((authCount != 0 || credentialService != null) && bindingFactory == null) {
+            throw new IllegalStateException("gRPC authentication requires a trusted channel binding factory");
+        }
+        if (credentialService != null) {
+            configuredInterceptors.add(new AuthInterceptor(credentialService));
+        }
+        config.setInterceptors(configuredInterceptors);
         return config;
     }
 }

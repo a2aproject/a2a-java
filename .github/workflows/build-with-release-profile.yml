@@ -1,12 +1,9 @@
-name: Build with '-Prelease' (Trigger)
+name: Build with '-Prelease'
 
-# Trigger workflow for release profile build verification.
-# This workflow runs on PRs and uploads the PR info for the workflow_run job.
-# The actual build with secrets happens in build-with-release-profile-run.yml
-# See: https://securitylab.github.com/research/github-actions-preventing-pwn-requests
+# Verify the release profile without signing or publishing credentials.
 
 on:
-  pull_request:  # Changed from pull_request_target for security
+  pull_request:
     paths-ignore:
       - '**/docs/**'
   push:
@@ -20,7 +17,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  trigger:
+  build:
+    name: Build with -Prelease
     # Only run this job for the main repository, not for forks
     if: github.repository == 'a2aproject/a2a-java'
     runs-on: ubuntu-latest
@@ -48,28 +46,3 @@ jobs:
 
       - name: Verify aggregated Javadoc generation
         run: mvn -B javadoc:aggregate -Psite-javadoc
-
-      - name: Prepare PR info
-        run: |
-          mkdir -p pr_info
-
-          # Store PR number for workflow_run job
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            echo ${{ github.event.number }} > pr_info/pr_number
-            echo ${{ github.event.pull_request.head.sha }} > pr_info/pr_sha
-            echo ${{ github.event.pull_request.head.ref }} > pr_info/pr_ref
-          else
-            # For push events, store the commit sha
-            echo ${{ github.sha }} > pr_info/pr_sha
-            echo ${{ github.ref }} > pr_info/pr_ref
-          fi
-
-          echo "Event: ${{ github.event_name }}"
-          cat pr_info/*
-
-      - name: Upload PR info
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: pr-info
-          path: pr_info/
-          retention-days: 1

@@ -78,6 +78,9 @@ public class ResultAggregator {
         CompletableFuture<Void> completionFuture = new CompletableFuture<>();
         // Separate future for tracking background consumption completion
         CompletableFuture<Void> consumptionCompletionFuture = new CompletableFuture<>();
+        // Completed when any consumed event puts the task in AUTH_REQUIRED, including events that arrive
+        // after consumption was interrupted, so a blocking caller can stop waiting for the agent.
+        CompletableFuture<Void> authRequiredFuture = new CompletableFuture<>();
         // Latch to ensure EventConsumer starts polling before we wait on completionFuture
         java.util.concurrent.CountDownLatch pollingStarted = new java.util.concurrent.CountDownLatch(1);
 
@@ -138,6 +141,7 @@ public class ResultAggregator {
 
                     // Always interrupt on auth_required, as it needs external action.
                     if (isAuthRequired) {
+                        authRequiredFuture.complete(null);
                         // auth-required is a special state: the message should be
                         // escalated back to the caller, but the agent is expected to
                         // continue producing events once the authorization is received
@@ -262,7 +266,8 @@ public class ResultAggregator {
         return new EventTypeAndInterrupt(
                 eventKind,
                 interrupted.get(),
-                consumptionCompletionFuture);
+                consumptionCompletionFuture,
+                authRequiredFuture);
     }
 
     private @Nullable Task reconcileTaskStore(boolean blocking) throws A2AError {
@@ -300,7 +305,18 @@ public class ResultAggregator {
         return task != null ? task.id() : "unknown";
     }
 
-    public record EventTypeAndInterrupt(EventKind eventType, boolean interrupted, CompletableFuture<Void> consumptionFuture) {
+    /**
+     * @param eventType the first Task or Message returned to the caller
+     * @param interrupted whether consumption was interrupted and continues in the background
+     * @param consumptionFuture completes when background consumption ends
+     * @param authRequiredFuture completes when a consumed event (first or later) puts the task in
+     *                           {@code AUTH_REQUIRED}; never completes otherwise
+     */
+    public record EventTypeAndInterrupt(EventKind eventType, boolean interrupted, CompletableFuture<Void> consumptionFuture,
+            CompletableFuture<Void> authRequiredFuture) {
 
+        public EventTypeAndInterrupt(EventKind eventType, boolean interrupted, CompletableFuture<Void> consumptionFuture) {
+            this(eventType, interrupted, consumptionFuture, new CompletableFuture<>());
+        }
     }
 }

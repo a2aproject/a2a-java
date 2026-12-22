@@ -53,14 +53,17 @@ only), not a fact about the code to be confirmed or denied.
 either directly documented in the project's own sources or maintainer-confirmed as of this revision — see
 [§14](#14-resolved-questions) for the record of what was reviewed and when.
 
-**Version binding:** This threat model is written against `a2a-java` `1.3.2.Final`. A report against a released
-version *N* should be triaged against the model as it stood at *N*'s release, not necessarily at `HEAD`. The five
-advisories published since `1.3.0.Final` —
+**Version binding:** This threat model is written against `a2a-java` `1.3.2.Final` and updated for the advisories
+fixed in `1.6.0.Final`. A report against a released version *N* should be triaged against the model as it stood at
+*N*'s release, not necessarily at `HEAD`. The eight advisories published since `1.3.0.Final` —
 [GHSA-qw47-mcm5-934w](https://github.com/a2aproject/a2a-java/security/advisories/GHSA-qw47-mcm5-934w),
 [GHSA-q78c-5jjq-57g8](https://github.com/a2aproject/a2a-java/security/advisories/GHSA-q78c-5jjq-57g8),
 [GHSA-9rhm-2h4x-jwmx](https://github.com/a2aproject/a2a-java/security/advisories/GHSA-9rhm-2h4x-jwmx),
 [GHSA-x32g-jvvm-4725](https://github.com/a2aproject/a2a-java/security/advisories/GHSA-x32g-jvvm-4725),
-[GHSA-4fpj-g9jf-9rgg](https://github.com/a2aproject/a2a-java/security/advisories/GHSA-4fpj-g9jf-9rgg) — have
+[GHSA-4fpj-g9jf-9rgg](https://github.com/a2aproject/a2a-java/security/advisories/GHSA-4fpj-g9jf-9rgg),
+[GHSA-5v7g-8v7c-2wg5](https://github.com/a2aproject/a2a-java/security/advisories/GHSA-5v7g-8v7c-2wg5),
+[GHSA-5vjf-r8q3-54vq](https://github.com/a2aproject/a2a-java/security/advisories/GHSA-5vjf-r8q3-54vq),
+[GHSA-c5mq-mqph-h2fp](https://github.com/a2aproject/a2a-java/security/advisories/GHSA-c5mq-mqph-h2fp) — have
 been incorporated; the sections they affected are annotated with the advisory identifier.
 
 **Status:** Maintainer-reviewed.
@@ -214,7 +217,9 @@ client library.
 | --- | --- | --- | --- |
 | Absence of a `TaskAuthorizationProvider` bean | **Fail-closed** (as of 1.3.0.Final; was fail-open in ≤1.2.x — [GHSA-qw47-mcm5-934w](https://github.com/a2aproject/a2a-java/security/advisories/GHSA-qw47-mcm5-934w)) | All task operations are **denied** by default when no provider is configured; set `a2a.authorization.required=false` to restore the open behavior for development/single-user deployments | *(maintainer)* Fail-closed chosen as the safer default for production deployments |
 | `a2a.authorization.required` | `true` | When `false`, restores the pre-1.3.0 fail-open behavior: all task operations are permitted regardless of whether a `TaskAuthorizationProvider` is registered | *(maintainer)* Intended only for development, testing, or fully-trusted single-user deployments |
-| `a2a.push-notifications.enabled` | `true` | When `false`, the server rejects all push-notification configuration requests (`onCreateTaskPushNotificationConfig`), preventing SSRF via webhook registration ([GHSA-q78c-5jjq-57g8](https://github.com/a2aproject/a2a-java/security/advisories/GHSA-q78c-5jjq-57g8)) | *(maintainer)* Set to `false` to disable push notifications entirely in deployments that don't need them |
+| `a2a.push-notification.enabled` | `true` | When `false`, push-notification configs embedded in `sendMessage` requests are ignored and explicit push-notification configuration requests (`onCreateTaskPushNotificationConfig`) are rejected with `UnsupportedOperationError`, preventing SSRF via webhook registration ([GHSA-q78c-5jjq-57g8](https://github.com/a2aproject/a2a-java/security/advisories/GHSA-q78c-5jjq-57g8)). Earlier revisions of this document misspelled the key as `a2a.push-notifications.enabled`; that key is not read by the SDK | *(maintainer)* Set to `false` to disable push notifications entirely in deployments that don't need them |
+| `a2a.push-notification.url.allow-private-network-targets` | `false` | When `true`, disables the private-network destination checks of `DefaultPushNotificationUrlValidator` (§8.7) | *(maintainer)* Intended only for trusted development environments |
+| `a2a.push-notification.url.nat64-prefixes` | *(none)* | Additional network-specific NAT64 prefixes (RFC 6052) whose embedded IPv4 address is checked against the private-network policy; the well-known `64:ff9b::/96` prefix is always checked ([GHSA-5vjf-r8q3-54vq](https://github.com/a2aproject/a2a-java/security/advisories/GHSA-5vjf-r8q3-54vq)) | *(maintainer)* Deployments using a network-specific NAT64 prefix must list it here |
 | `org.a2aproject.sdk.transport.skipValidation` (and `.jsonrpc./.grpc./.rest.skipValidation`) | `false` | Skips `AgentCardValidator` consistency checks between declared and available transports; a misconfiguration/availability issue, not directly an authz/authn bypass | *(maintainer)* debugging/testing convenience; not security-relevant beyond hiding a misconfiguration warning |
 | `org.a2aproject.sdk.server.extract.request` / `.extract.response` (OpenTelemetry extras) | `false` | When `true`, full request/response payloads (potentially including sensitive message content) are attached as span attributes *(documented, `extras/opentelemetry/README.md`: "Extracting request/response data may expose sensitive information in traces. Use with caution in production environments.")* | *(documented)* explicitly discouraged in production by the module's own README |
 | `a2a.request-context.populate-referred-tasks` | `true` | When enabled, referenced task IDs are resolved via `TaskStore` and pushed through the same `TaskAuthorizationProvider.checkRead` gate; disabling it skips that lookup/check for referenced tasks | *(maintainer)* |
@@ -329,7 +334,12 @@ scores depend on the specific violation and deployment context.
    accepted, and private-network destinations (RFC 1918, loopback, link-local including IPv4-mapped IPv6 such as
    `169.254.169.254`) are blocked. HTTP redirect following is disabled on push-notification POST requests to
    prevent bypass via redirect chains. Push notification config storage can be disabled entirely with
-   `a2a.push-notifications.enabled=false`.
+   `a2a.push-notification.enabled=false`.
+
+   *Correction (1.6.0.Final — [GHSA-5vjf-r8q3-54vq](https://github.com/a2aproject/a2a-java/security/advisories/GHSA-5vjf-r8q3-54vq),
+   [GHSA-c5mq-mqph-h2fp](https://github.com/a2aproject/a2a-java/security/advisories/GHSA-c5mq-mqph-h2fp)):* The 1.3.0.Final
+   validator did not decode IPv6 encodings that embed an IPv4 address, nor block `0.0.0.0/8` beyond `0.0.0.0`;
+   corrected in 1.6.0.Final (see §8.12).
    - *Violation symptom:* an attacker-supplied `TaskPushNotificationConfig.url()` causing the server to issue
      requests to internal or metadata endpoints.
    - *Severity:* security-critical for internet-reachable deployments. Indicative CVSS 5.8 (CWE-918).
@@ -372,12 +382,35 @@ scores depend on the specific violation and deployment context.
     - *Violation symptom:* a malicious agent returning a redirect on a synchronous POST request causes the
       Android client to forward allowlisted API key credentials to a second authority.
     - *Severity:* high. CVSS 7.5 (CWE-522).
+12. **Push-notification SSRF checks on IPv4-embedded IPv6 and `0.0.0.0/8`.** *(Added in 1.6.0.Final —
+    [GHSA-5vjf-r8q3-54vq](https://github.com/a2aproject/a2a-java/security/advisories/GHSA-5vjf-r8q3-54vq),
+    [GHSA-c5mq-mqph-h2fp](https://github.com/a2aproject/a2a-java/security/advisories/GHSA-c5mq-mqph-h2fp))* `DefaultPushNotificationUrlValidator`
+    now extracts and re-checks the IPv4 address embedded in IPv4-compatible (`::a.b.c.d`), IPv4-translated
+    (`::ffff:0:a.b.c.d`), 6to4 (`2002::/16`) and NAT64 addresses (the well-known `64:ff9b::/96` prefix and any
+    network-specific prefix configured in `a2a.push-notification.url.nat64-prefixes`), and blocks all of
+    `0.0.0.0/8`. Previously such addresses, for example `https://[64:ff9b::a9fe:a9fe]/` (NAT64 encoding of
+    `169.254.169.254`) or `https://0.0.0.1/` (loopback on Linux), passed validation.
+    - *Violation symptom:* a push-notification URL naming a blocked destination in an alternate address
+      encoding passes validation.
+    - *Severity:* moderate. CVSS 4.2 (CWE-918, CWE-184). Exploitability depends on the deployment routing the
+      encoding (e.g., a NAT64 gateway).
+13. **Client credentials bound to trusted recipients.** *(Added in 1.6.0.Final —
+    [GHSA-5v7g-8v7c-2wg5](https://github.com/a2aproject/a2a-java/security/advisories/GHSA-5v7g-8v7c-2wg5))* `CredentialService` lookups
+    are keyed by the destination the application approved (normalized HTTP endpoint, or trusted gRPC binding), in
+    addition to session and security-scheme name (and tenant in v1). `AuthInterceptor` passes the transport's
+    destination, so a credential provisioned for one agent is not returned when another agent advertises the
+    same security-scheme name in its Agent Card. With SDK-managed authentication, HTTP transports check the
+    final `Host` against the approved authority and do not follow POST redirects; gRPC applies credentials per
+    call after checking the channel authority and transport security. Applies to v1 and v0.3 clients.
+    - *Violation symptom:* a credential provisioned for Agent A is sent to Agent B because B's Agent Card
+      advertises A's security-scheme name.
+    - *Severity:* moderate. CVSS 4.6 (CWE-522).
 
 ### §8a Anticipated vulnerability classes
 
-Five advisories have been published since 1.3.0.Final, converting the first four anticipated classes below into
-confirmed historical cases (the Android advisory is an additional finding within the credential-leakage class,
-not a new class). The remaining classes are still *anticipated* — attack shapes that the adversary
+Eight advisories have been published since 1.3.0.Final, converting the first four anticipated classes below into
+confirmed historical cases (the Android advisory and the 1.6.0.Final advisories are additional findings within
+the SSRF and credential-leakage classes, not new classes). The remaining classes are still *anticipated* — attack shapes that the adversary
 model (§7) and the code paths reviewed in this document make plausible.
 
 - **Authorization bypass via a missing or misconfigured `TaskAuthorizationProvider`.** *(confirmed and fixed)*
@@ -389,8 +422,12 @@ model (§7) and the code paths reviewed in this document make plausible.
   [GHSA-q78c-5jjq-57g8](https://github.com/a2aproject/a2a-java/security/advisories/GHSA-q78c-5jjq-57g8)
   (Moderate, CVSS 5.8). An unauthenticated caller could register a webhook pointing at internal or metadata
   endpoints; the server would POST task data to them. Fixed in 1.3.0.Final with SSRF-safe URL validation and
-  redirect-following disabled (§8.7).
-- **Client credential leakage via attacker-controlled redirect.** *(confirmed and fixed; incomplete fix confirmed and fixed)* Disclosed as
+  redirect-following disabled (§8.7). The validator was subsequently found to accept IPv6 encodings of blocked
+  IPv4 addresses ([GHSA-5vjf-r8q3-54vq](https://github.com/a2aproject/a2a-java/security/advisories/GHSA-5vjf-r8q3-54vq),
+  Moderate, CVSS 4.2) and `0.0.0.0/8` addresses other than `0.0.0.0`
+  ([GHSA-c5mq-mqph-h2fp](https://github.com/a2aproject/a2a-java/security/advisories/GHSA-c5mq-mqph-h2fp), Low); corrected in
+  1.6.0.Final (§8.12).
+- **Client credential leakage to an unintended recipient.** *(confirmed and fixed; incomplete fix confirmed and fixed)* Disclosed as
   [GHSA-9rhm-2h4x-jwmx](https://github.com/a2aproject/a2a-java/security/advisories/GHSA-9rhm-2h4x-jwmx)
   (Moderate). A malicious agent could name an arbitrary HTTP header in its AgentCard's `APIKeySecurityScheme`,
   causing the client to forward API key credentials to an attacker-controlled server via redirect. Fixed in
@@ -399,7 +436,11 @@ model (§7) and the code paths reviewed in this document make plausible.
   the safe `setInstanceFollowRedirects(false)` with a builder field defaulting to `true`, re-enabling redirect
   following for `JSONRPCTransport` and `RestTransport` on Android. Disclosed as
   [GHSA-4fpj-g9jf-9rgg](https://github.com/a2aproject/a2a-java/security/advisories/GHSA-4fpj-g9jf-9rgg)
-  (High, CVSS 7.5); corrected in 1.3.2.Final (§8.11).
+  (High, CVSS 7.5); corrected in 1.3.2.Final (§8.11). Separately, credentials were keyed only by session and
+  security-scheme name, so an attacker-controlled agent advertising a trusted agent's scheme name received that
+  agent's credential. Disclosed as
+  [GHSA-5v7g-8v7c-2wg5](https://github.com/a2aproject/a2a-java/security/advisories/GHSA-5v7g-8v7c-2wg5) (Moderate, CVSS 4.6);
+  fixed in 1.6.0.Final by binding credentials to the approved recipient (§8.13).
 - **Credential disclosure via error-path logging.** *(confirmed and fixed)* Disclosed as
   [GHSA-x32g-jvvm-4725](https://github.com/a2aproject/a2a-java/security/advisories/GHSA-x32g-jvvm-4725)
   (Moderate, CWE-532). Push-notification bearer tokens were written to server logs in cleartext on parse failure.
@@ -431,7 +472,8 @@ grant or withhold in-scope status.
 3. **No SSRF protection for push-notification webhooks (≤1.2.x only — fixed in 1.3.0.Final).** In versions up
    to and including 1.2.0.Final, `BasePushNotificationSender` sent an HTTP POST to whatever URL a caller
    supplied in `TaskPushNotificationConfig`, with no destination validation ([GHSA-q78c-5jjq-57g8](https://github.com/a2aproject/a2a-java/security/advisories/GHSA-q78c-5jjq-57g8)). As of 1.3.0.Final,
-   push-notification URLs are validated against an SSRF-safe policy and redirect following is disabled. See §8.7.
+   push-notification URLs are validated against an SSRF-safe policy and redirect following is disabled. See §8.7
+   and §8.12.
 4. **No transport-layer encryption.** TLS/mTLS for any of the three transports is entirely a deployment concern;
    the SDK neither defaults to nor enforces encrypted transport (§3).
 5. **`SecurityScheme` declarations are not enforcement.** **False-friend:** an `AgentCard` declaring
@@ -476,8 +518,13 @@ grant or withhold in-scope status.
   TOCTOU race in §9.8.
 - **Terminate/enforce TLS** for whichever transports are exposed; the SDK will not do this.
 - **Push-notification SSRF protection is provided by the SDK** as of 1.3.0.Final (§8.7), but you can further
-  restrict the attack surface by setting `a2a.push-notifications.enabled=false` in deployments that do not need
-  push notifications at all.
+  restrict the attack surface by setting `a2a.push-notification.enabled=false` in deployments that do not need
+  push notifications at all. If the deployment uses a network-specific NAT64 prefix, list it in
+  `a2a.push-notification.url.nat64-prefixes`, and enforce outbound restrictions at the network boundary,
+  including after translation.
+- **Provision client credentials per trusted destination** (§8.13). Key credentials by the endpoint the
+  application approved independently of any Agent Card, and make custom `CredentialService` implementations
+  check the `destination` argument rather than returning a credential by security-scheme name alone.
 - **Leave OpenTelemetry request/response extraction disabled** (`-Dorg.a2aproject.sdk.server.extract.request`
   and `.extract.response`) in production unless the sensitivity of captured data has been reviewed (§5a).
 - **Treat all `Message`/`Task` content reaching `AgentExecutor` as untrusted** network input; never build shell
@@ -547,8 +594,8 @@ framework analogous to what some other projects use to flag insecure defaults.
   `BY-DESIGN: property-disclaimed`, cf. `InMemoryTaskStore` Javadoc.
 - **"`BasePushNotificationSender` will POST to any URL, including internal addresses."** As of 1.3.0.Final this
   is no longer accurate: push-notification URLs are validated against an SSRF-safe policy and redirect following
-  is disabled (§8.7). A report of SSRF via push notifications on 1.3.0.Final+ should be evaluated against the
-  current policy implementation. On ≤1.2.x the behavior was `BY-DESIGN: property-disclaimed` per §9.3; it was
+  is disabled (§8.7, §8.12). A report of SSRF via push notifications on 1.3.0.Final+ should be evaluated against
+  the current policy implementation. On ≤1.2.x the behavior was `BY-DESIGN: property-disclaimed` per §9.3; it was
   fixed via [GHSA-q78c-5jjq-57g8](https://github.com/a2aproject/a2a-java/security/advisories/GHSA-q78c-5jjq-57g8).
 - **"An attacker can create unlimited tasks/queues, exhausting server memory."** Documented gap — see §9.6;
   global rate and resource limits are a deployment concern (reverse proxy, runtime configuration), not an
@@ -603,6 +650,12 @@ builder subsequently called `connection.setInstanceFollowRedirects(followRedirec
 initialized to `true` — overwriting the safe setting. The second assignment wins at runtime, so both
 `JSONRPCTransport` and `RestTransport` (which share the synchronous `post()` path) re-enabled redirect
 following on Android despite the earlier fix. Corrected in 1.3.2.Final by flipping the field default.
+
+[GHSA-5vjf-r8q3-54vq](https://github.com/a2aproject/a2a-java/security/advisories/GHSA-5vjf-r8q3-54vq) and
+[GHSA-c5mq-mqph-h2fp](https://github.com/a2aproject/a2a-java/security/advisories/GHSA-c5mq-mqph-h2fp) are examples of the
+*Under-strength mitigation* shape. The GHSA-q78c-5jjq-57g8 validator re-checked only IPv4-mapped IPv6 addresses,
+so IPv4-compatible, IPv4-translated, 6to4 and NAT64 encodings of blocked IPv4 addresses, and `0.0.0.0/8`
+addresses other than `0.0.0.0`, passed the deny-list. Corrected in 1.6.0.Final.
 
 ### §14 Resolved questions
 
@@ -680,3 +733,23 @@ sense as the claims above.
     confirmed-class count was also corrected from two to four in this revision; the under-count predated this
     advisory — all four 1.3.0.Final advisories (items 12–15) covered four distinct classes, so items 3 and 4
     were already confirmed as of 1.3.0.Final.
+
+**Wave 6 — 1.6.0.Final advisories (resolved):**
+
+17. **Push-notification SSRF via IPv6 encodings ([GHSA-5vjf-r8q3-54vq](https://github.com/a2aproject/a2a-java/security/advisories/GHSA-5vjf-r8q3-54vq)).**
+    Confirmed: `DefaultPushNotificationUrlValidator` re-checked only IPv4-mapped IPv6 addresses (a branch not
+    reached for URL literals, since `InetAddress` normalizes them to `Inet4Address`). IPv4-compatible,
+    IPv4-translated, 6to4 and NAT64 encodings of blocked addresses were accepted. Fixed in 1.6.0.Final by
+    extracting and re-checking the embedded IPv4 address, and by adding `a2a.push-notification.url.nat64-prefixes`
+    for network-specific NAT64 prefixes. §5a, §8.7, §8a, §8.12, §10, §13a updated.
+18. **Push-notification SSRF via `0.0.0.0/8` ([GHSA-c5mq-mqph-h2fp](https://github.com/a2aproject/a2a-java/security/advisories/GHSA-c5mq-mqph-h2fp)).**
+    Confirmed: only `0.0.0.0` itself was blocked; other `0.0.0.0/8` addresses reach loopback on Linux. Fixed in
+    1.6.0.Final by blocking the whole range. §8.7, §8a, §8.12, §13a updated.
+19. **Cross-agent credential disclosure via security-scheme name collision ([GHSA-5v7g-8v7c-2wg5](https://github.com/a2aproject/a2a-java/security/advisories/GHSA-5v7g-8v7c-2wg5)).**
+    Confirmed: `CredentialService` had no destination parameter and `InMemoryContextCredentialService` keyed
+    credentials by session and scheme name only, so `AuthInterceptor` sent a credential to any agent advertising
+    the same scheme name. Fixed in 1.6.0.Final (breaking change) by binding credential lookups to the approved
+    recipient. §8a, §8.13, §10 updated.
+
+This revision also corrects the push-notification kill switch key in §5a, §8.7 and §10: the SDK reads
+`a2a.push-notification.enabled`; earlier revisions documented `a2a.push-notifications.enabled`, which has no effect.

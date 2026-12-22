@@ -37,7 +37,7 @@ public class QuarkusA2AJSONRPC_v0_3_WithTaskAuthorizationVertxTest extends Abstr
     @Override
     protected void configureTransportWithCredentials(ClientBuilder_v0_3 builder, String username, String password) {
         AuthInterceptor_v0_3 authInterceptor = new AuthInterceptor_v0_3(
-                (schemeName, context) -> BASIC_AUTH_SCHEME_NAME.equals(schemeName)
+                (destination, schemeName, context) -> getTransportUrl().equals(destination) && BASIC_AUTH_SCHEME_NAME.equals(schemeName)
                         ? getEncodedCredentials(username, password) : null);
         builder.withTransport(JSONRPCTransport_v0_3.class,
                 new JSONRPCTransportConfigBuilder_v0_3()

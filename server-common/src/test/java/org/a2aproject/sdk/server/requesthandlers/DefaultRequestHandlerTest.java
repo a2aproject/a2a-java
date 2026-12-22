@@ -458,6 +458,57 @@ public class DefaultRequestHandlerTest {
     }
 
     /**
+     * A blocking SendMessage must return as soon as the task reaches AUTH_REQUIRED, also when
+     * AUTH_REQUIRED is not the agent's first event. The agent keeps running until the client completes
+     * the authorization, so waiting for the agent instead blocks the client until
+     * agentCompletionTimeoutSeconds (or the agent's own timeout) expires.
+     */
+    @Test
+    void testAuthRequired_Blocking_AfterWorking_ReturnsImmediately() throws Exception {
+        CountDownLatch continueAgent = new CountDownLatch(1);
+        agentExecutorExecute = (context, emitter) -> {
+            emitter.startWork();
+            emitter.requiresAuth(Message.builder()
+                .role(Message.Role.ROLE_AGENT)
+                .parts(new TextPart("Please authenticate with OAuth provider"))
+                .build());
+            try {
+                continueAgent.await(20, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            emitter.complete();
+        };
+
+        MessageSendParams params = MessageSendParams.builder()
+            .message(MESSAGE)
+            .configuration(MessageSendConfiguration.builder().acceptedOutputModes(List.of()).build())
+            .build();
+
+        Task result;
+        try {
+            long start = System.nanoTime();
+            EventKind eventKind = requestHandler.onMessageSend(params, NULL_CONTEXT);
+            long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+
+            result = assertInstanceOf(Task.class, eventKind);
+            assertEquals(TaskState.TASK_STATE_AUTH_REQUIRED, result.status().state(),
+                "Blocking call should return the AUTH_REQUIRED task");
+            assertTrue(elapsedMillis < 5000,
+                "Blocking call should not wait for the agent once the task requires auth, took " + elapsedMillis + "ms");
+            assertEquals(1, continueAgent.getCount(), "Agent should still be waiting for authorization");
+        } finally {
+            continueAgent.countDown();
+        }
+
+        // Events the agent emits after the response are still processed
+        String taskId = result.id();
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(
+            () -> assertEquals(TaskState.TASK_STATE_COMPLETED, taskStore.get(taskId).status().state()));
+    }
+
+    /**
      * Test 2: Queue remains open after AUTH_REQUIRED for late events.
      * Verifies:
      * - Queue stays open after AUTH_REQUIRED response
@@ -1788,6 +1839,66 @@ public class DefaultRequestHandlerTest {
 
         assertEquals("1.0", pushConfigStore.getProtocolVersion(taskId, taskId),
             "Protocol version should be stored when push config is provided via onMessageSend");
+    }
+
+    /**
+     * Verify that onMessageSend stores the push notification config of a new task
+     * before the agent starts, as onMessageSendStream does, so the events of an agent
+     * that completes at once are still pushed.
+     */
+    @Test
+    void testPushConfigStoredBeforeAgentStarts_OnMessageSend_NewTask() throws Exception {
+        // Record each push that finds a config for its task when it is sent
+        List<StreamingEventKind> pushedWithConfig = new CopyOnWriteArrayList<>();
+        PushNotificationSender recorder = (event, snapshot) -> {
+            String id = event instanceof Task t ? t.id()
+                    : event instanceof TaskStatusUpdateEvent s ? s.taskId() : null;
+            if (id != null && !pushConfigStore.getInfo(new ListTaskPushNotificationConfigsParams(id)).configs().isEmpty()) {
+                pushedWithConfig.add(event);
+            }
+            return true;
+        };
+        InMemoryTaskStore pushTaskStore = new InMemoryTaskStore();
+        MainEventBus pushBus = new MainEventBus();
+        InMemoryQueueManager pushQueueManager = new InMemoryQueueManager(pushTaskStore, pushBus);
+        MainEventBusProcessor pushProcessor = new MainEventBusProcessor(pushBus, pushTaskStore, recorder, pushQueueManager);
+        // Send each push before its event reaches the request's consumer
+        pushProcessor.setPushNotificationExecutor(Runnable::run);
+        EventQueueUtil.start(pushProcessor);
+        try {
+            DefaultRequestHandler handler = DefaultRequestHandler.builder()
+                    .agentExecutor(executor)
+                    .taskStore(pushTaskStore)
+                    .queueManager(pushQueueManager)
+                    .pushConfigStore(pushConfigStore)
+                    .pushNotificationsEnabled(true)
+                    .mainEventBusProcessor(pushProcessor)
+                    .executor(internalExecutor)
+                    .eventConsumerExecutor(internalExecutor)
+                    .authorizationRequired(false)
+                    .build();
+            agentExecutorExecute = (context, emitter) -> emitter.complete();
+
+            MessageSendParams params = MessageSendParams.builder()
+                    .message(MESSAGE)
+                    .configuration(MessageSendConfiguration.builder()
+                            .acceptedOutputModes(List.of())
+                            .taskPushNotificationConfig(TaskPushNotificationConfig.builder()
+                                    .id("early-push-config")
+                                    .url("http://example.com/webhook")
+                                    .build())
+                            .build())
+                    .build();
+
+            EventKind result = handler.onMessageSend(params, contextWithVersion("1.0"));
+
+            assertInstanceOf(Task.class, result);
+            assertTrue(pushedWithConfig.stream().anyMatch(e -> e instanceof TaskStatusUpdateEvent s
+                            && s.status().state() == TaskState.TASK_STATE_COMPLETED),
+                    "The COMPLETED status should be pushed with the config from the request, got " + pushedWithConfig);
+        } finally {
+            EventQueueUtil.stop(pushProcessor);
+        }
     }
 
     /**

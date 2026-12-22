@@ -435,108 +435,120 @@ public class VertxA2AHttpClient implements A2AHttpClient, AutoCloseable {
             options.addHeader(entry.getKey(), entry.getValue());
         }
 
-        httpClient.request(options)
-                .compose(req -> bodyBuffer != null ? req.send(bodyBuffer) : req.send())
-                .onSuccess(response -> {
-                    // Pause before inspecting headers so no body bytes are lost while we
-                    // set up the appropriate handler, then resume the response.
-                    response.pause();
-                    int statusCode = response.statusCode();
-                    if (statusCode == HTTP_UNAUTHORIZED || statusCode == HTTP_FORBIDDEN) {
-                        if (futureCompleted.compareAndSet(false, true)) {
-                            A2AHttpHeaders respHeaders = fromVertxHeaders(response.headers());
-                            String msg = statusCode == HTTP_UNAUTHORIZED
-                                    ? A2AErrorMessages.AUTHENTICATION_FAILED
-                                    : A2AErrorMessages.AUTHORIZATION_FAILED;
-                            errorConsumer.accept(new IOException(msg,
-                                    new org.a2aproject.sdk.spec.A2AClientHTTPError(
-                                            statusCode, msg, null, respHeaders.toMap())));
-                            future.complete(null);
-                        }
-                        return;
+        Consumer<Throwable> failRequest = cause -> {
+            if (futureCompleted.compareAndSet(false, true)) {
+                try {
+                    errorConsumer.accept(cause);
+                } finally {
+                    future.complete(null);
+                }
+            }
+        };
+
+        httpClient.request(options).onSuccess(req -> {
+            // Install the response handler before sending: a response can arrive before a
+            // composed future dispatches its success handler, losing early body chunks.
+            req.response().onSuccess(response -> {
+                // Pause before inspecting headers so no body bytes are lost while we
+                // set up the appropriate handler, then resume the response.
+                response.pause();
+                int statusCode = response.statusCode();
+                if (statusCode == HTTP_UNAUTHORIZED || statusCode == HTTP_FORBIDDEN) {
+                    if (futureCompleted.compareAndSet(false, true)) {
+                        A2AHttpHeaders respHeaders = fromVertxHeaders(response.headers());
+                        String msg = statusCode == HTTP_UNAUTHORIZED
+                                ? A2AErrorMessages.AUTHENTICATION_FAILED
+                                : A2AErrorMessages.AUTHORIZATION_FAILED;
+                        errorConsumer.accept(new IOException(msg,
+                                new org.a2aproject.sdk.spec.A2AClientHTTPError(
+                                        statusCode, msg, null, respHeaders.toMap())));
+                        future.complete(null);
                     }
-                    String contentType = response.getHeader("Content-Type");
-                    boolean isSse = statusCode >= HTTP_OK && statusCode < HTTP_MULT_CHOICE
-                            && contentType != null && contentType.contains(EVENT_STREAM);
-                    if (isSse) {
-                        // Keep reading incomplete events: the Vert.x SSE codec's byte-buffer
-                        // watermarks can pause the response before an event's terminator arrives.
-                        VertxSseParser parser = new VertxSseParser(messageConsumer, errorConsumer);
-                        Consumer<Throwable> fail = cause -> {
+                    return;
+                }
+                String contentType = response.getHeader("Content-Type");
+                boolean isSse = statusCode >= HTTP_OK && statusCode < HTTP_MULT_CHOICE
+                        && contentType != null && contentType.contains(EVENT_STREAM);
+                if (isSse) {
+                    // Keep reading incomplete events: the Vert.x SSE codec's byte-buffer
+                    // watermarks can pause the response before an event's terminator arrives.
+                    VertxSseParser parser = new VertxSseParser(messageConsumer, errorConsumer);
+                    Consumer<Throwable> fail = cause -> {
+                        if (futureCompleted.compareAndSet(false, true)) {
+                            try {
+                                errorConsumer.accept(cause);
+                            } finally {
+                                future.complete(null);
+                            }
+                        }
+                    };
+                    response.exceptionHandler(fail::accept);
+                    response.handler(buffer -> {
+                        if (!futureCompleted.get()) {
+                            try {
+                                parser.handle(buffer);
+                            } catch (RuntimeException e) {
+                                try {
+                                    fail.accept(e);
+                                } finally {
+                                    response.request().reset();
+                                }
+                            }
+                        }
+                    });
+                    response.endHandler(ignored -> {
+                        if (!futureCompleted.get()) {
+                            try {
+                                parser.end();
+                            } catch (RuntimeException e) {
+                                fail.accept(e);
+                                return;
+                            }
                             if (futureCompleted.compareAndSet(false, true)) {
                                 try {
-                                    errorConsumer.accept(cause);
+                                    completeRunnable.run();
                                 } finally {
                                     future.complete(null);
                                 }
                             }
-                        };
-                        response.exceptionHandler(fail::accept);
-                        response.handler(buffer -> {
-                            if (!futureCompleted.get()) {
-                                try {
-                                    parser.handle(buffer);
-                                } catch (RuntimeException e) {
-                                    try {
-                                        fail.accept(e);
-                                    } finally {
-                                        response.request().reset();
+                        }
+                    });
+                    response.resume();
+                } else {
+                    // Non-SSE response (error body): collect the full body and deliver it
+                    // to messageConsumer so the SSEEventListener can parse the JSON-RPC error.
+                    // Using body() instead of pipe() avoids a race where small responses
+                    // are already ended before pipe() can attach, causing
+                    // "Response already ended" IllegalStateException. Register the body
+                    // handler before resuming so buffered bytes cannot be lost.
+                    response.body()
+                            .onSuccess(body -> {
+                                if (body != null && body.length() > 0) {
+                                    String text = body.toString(StandardCharsets.UTF_8).trim();
+                                    if (!text.isEmpty()) {
+                                        messageConsumer.accept(new ServerSentEvent(text));
                                     }
-                                }
-                            }
-                        });
-                        response.endHandler(ignored -> {
-                            if (!futureCompleted.get()) {
-                                try {
-                                    parser.end();
-                                } catch (RuntimeException e) {
-                                    fail.accept(e);
-                                    return;
                                 }
                                 if (futureCompleted.compareAndSet(false, true)) {
-                                    try {
-                                        completeRunnable.run();
-                                    } finally {
-                                        future.complete(null);
-                                    }
+                                    completeRunnable.run();
+                                    future.complete(null);
                                 }
-                            }
-                        });
-                        response.resume();
-                    } else {
-                        // Non-SSE response (error body): collect the full body and deliver it
-                        // to messageConsumer so the SSEEventListener can parse the JSON-RPC error.
-                        // Using body() instead of pipe() avoids a race where small responses
-                        // are already ended before pipe() can attach, causing
-                        // "Response already ended" IllegalStateException.
-                        response.resume();
-                        response.body()
-                                .onSuccess(body -> {
-                                    if (body != null && body.length() > 0) {
-                                        String text = body.toString(StandardCharsets.UTF_8).trim();
-                                        if (!text.isEmpty()) {
-                                            messageConsumer.accept(new ServerSentEvent(text));
-                                        }
-                                    }
-                                    if (futureCompleted.compareAndSet(false, true)) {
-                                        completeRunnable.run();
-                                        future.complete(null);
-                                    }
-                                })
-                                .onFailure(cause -> {
-                                    if (futureCompleted.compareAndSet(false, true)) {
-                                        errorConsumer.accept(cause);
-                                        future.complete(null);
-                                    }
-                                });
-                    }
-                })
-                .onFailure(cause -> {
-                    if (futureCompleted.compareAndSet(false, true)) {
-                        errorConsumer.accept(cause);
-                        future.complete(null);
-                    }
-                });
+                            })
+                            .onFailure(cause -> {
+                                if (futureCompleted.compareAndSet(false, true)) {
+                                    errorConsumer.accept(cause);
+                                    future.complete(null);
+                                }
+                            });
+                    response.resume();
+                }
+            }).onFailure(failRequest::accept);
+            if (bodyBuffer != null) {
+                req.end(bodyBuffer).onFailure(failRequest::accept);
+            } else {
+                req.end().onFailure(failRequest::accept);
+            }
+        }).onFailure(failRequest::accept);
 
         return future;
     }

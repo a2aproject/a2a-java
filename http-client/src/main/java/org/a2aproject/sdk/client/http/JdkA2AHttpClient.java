@@ -278,6 +278,7 @@ public class JdkA2AHttpClient implements A2AHttpClient {
             ServerSentEventParser sseParser = new ServerSentEventParser(messageConsumer, errorConsumer, sseParserConfig);
             AtomicBoolean useSseParser = new AtomicBoolean(false);
             AtomicBoolean errorNotified = new AtomicBoolean(false);
+            AtomicBoolean bodyFinished = new AtomicBoolean(false);
             StringBuilder nonSseBodyBuffer = new StringBuilder();
 
             Flow.Subscriber<String> subscriber = new Flow.Subscriber<String>() {
@@ -309,6 +310,7 @@ public class JdkA2AHttpClient implements A2AHttpClient {
 
                 @Override
                 public void onError(Throwable throwable) {
+                    bodyFinished.set(true);
                     if (errorNotified.compareAndSet(false, true)) {
                         if (!isCancellation(throwable)) {
                             errorConsumer.accept(throwable);
@@ -318,6 +320,9 @@ public class JdkA2AHttpClient implements A2AHttpClient {
 
                 @Override
                 public void onComplete() {
+                    // The JDK may already have returned the connection to its pool. A callback
+                    // invoked below must not cancel the underlying exchange after this point.
+                    bodyFinished.set(true);
                     if (errorNotified.compareAndSet(false, true)) {
                         if (useSseParser.get()) {
                             sseParser.flush();
@@ -380,19 +385,29 @@ public class JdkA2AHttpClient implements A2AHttpClient {
             };
 
             // Send the response async, and let the subscriber handle the lines.
-            // handle() catches failures before the body handler is reached (e.g. connection
-            // errors, DNS failures) and routes them to errorConsumer, then always completes
-            // normally — consistent with the Vert.x and Android implementations.
-            return client.sendAsync(request, bodyHandler)
-                    .<Void>handle((response, throwable) -> {
-                        if (throwable != null && errorNotified.compareAndSet(false, true)) {
-                            if (!isCancellation(throwable)) {
-                                Throwable cause = throwable.getCause() != null ? throwable.getCause() : throwable;
-                                errorConsumer.accept(cause);
-                            }
+            // Route failures before the body handler is reached (e.g. connection or DNS
+            // errors) to errorConsumer, consistent with the other HTTP implementations.
+            CompletableFuture<HttpResponse<Void>> requestFuture = client.sendAsync(request, bodyHandler);
+            CompletableFuture<Void> result = new CompletableFuture<>();
+            result.whenComplete((ignored, failure) -> {
+                if (result.isCancelled() && !bodyFinished.get()) {
+                    requestFuture.cancel(true);
+                }
+            });
+            requestFuture.whenComplete((response, throwable) -> {
+                try {
+                    if (throwable != null && errorNotified.compareAndSet(false, true)) {
+                        if (!isCancellation(throwable)) {
+                            Throwable cause = throwable.getCause() != null ? throwable.getCause() : throwable;
+                            errorConsumer.accept(cause);
                         }
-                        return null;
-                    });
+                    }
+                    result.complete(null);
+                } catch (Throwable failure) {
+                    result.completeExceptionally(failure);
+                }
+            });
+            return result;
         }
     }
 

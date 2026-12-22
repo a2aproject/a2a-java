@@ -46,7 +46,7 @@ public class QuarkusA2ARestWithAuthJdkTest extends AbstractA2AServerWithAuthTest
     protected void configureTransportWithAuth(ClientBuilder builder) {
         // Use AuthInterceptor with inline CredentialService
         AuthInterceptor authInterceptor = new AuthInterceptor(
-                (schemeName, context) -> BASIC_AUTH_SCHEME_NAME.equals(schemeName) ? getEncodedCredentials() : null
+                (destination, schemeName, context) -> getTransportUrl().equals(destination) && BASIC_AUTH_SCHEME_NAME.equals(schemeName) ? getEncodedCredentials() : null
         );
 
         builder.withTransport(RestTransport.class,

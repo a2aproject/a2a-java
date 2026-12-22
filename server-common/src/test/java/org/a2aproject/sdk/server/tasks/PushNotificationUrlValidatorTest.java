@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.sun.net.httpserver.HttpServer;
 
+import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.UnknownHostException;
@@ -42,6 +43,13 @@ public class PushNotificationUrlValidatorTest {
     private DefaultPushNotificationUrlValidator createValidatorWithConfig(String allowedSchemes,
                                                                           String allowPrivate,
                                                                           @Nullable String dnsCacheTtl) {
+        return createValidatorWithConfig(allowedSchemes, allowPrivate, dnsCacheTtl, null);
+    }
+
+    private DefaultPushNotificationUrlValidator createValidatorWithConfig(String allowedSchemes,
+                                                                          String allowPrivate,
+                                                                          @Nullable String dnsCacheTtl,
+                                                                          @Nullable String nat64Prefixes) {
         DefaultPushNotificationUrlValidator validator = new DefaultPushNotificationUrlValidator();
         validator.configProvider = new A2AConfigProvider() {
             @Override
@@ -60,6 +68,9 @@ public class PushNotificationUrlValidatorTest {
                 }
                 if (DefaultPushNotificationUrlValidator.DNS_CACHE_TTL_KEY.equals(name)) {
                     return Optional.ofNullable(dnsCacheTtl);
+                }
+                if (DefaultPushNotificationUrlValidator.NAT64_PREFIXES_KEY.equals(name)) {
+                    return Optional.ofNullable(nat64Prefixes);
                 }
                 return Optional.empty();
             }
@@ -118,7 +129,14 @@ public class PushNotificationUrlValidatorTest {
                 Arguments.of("private 172.16.x", "https://172.16.0.1/internal"),
                 Arguments.of("private 192.168.x", "https://192.168.1.1/internal"),
                 Arguments.of("IPv6 loopback", "https://[::1]/secret"),
-                Arguments.of("any-local 0.0.0.0", "https://0.0.0.0/secret"));
+                Arguments.of("IPv4-mapped loopback", "https://[::ffff:127.0.0.1]/secret"),
+                Arguments.of("IPv6 ULA", "https://[fc00::1]/secret"),
+                Arguments.of("IPv6 link-local", "https://[fe80::1]/secret"),
+                Arguments.of("RFC 6598", "https://100.64.0.1/secret"),
+                Arguments.of("any-local 0.0.0.0", "https://0.0.0.0/secret"),
+                Arguments.of("zero network 0.0.0.1", "https://0.0.0.1/secret"),
+                Arguments.of("zero network 0.1.2.3", "https://0.1.2.3/secret"),
+                Arguments.of("zero network upper boundary", "https://0.255.255.255/secret"));
     }
 
     @ParameterizedTest(name = "SSRF blocked: {0}")
@@ -176,11 +194,63 @@ public class PushNotificationUrlValidatorTest {
     @Test
     public void isBlockedAddress_ipv4MappedIpv6Loopback() throws UnknownHostException {
         // ::ffff:127.0.0.1
-        InetAddress addr = InetAddress.getByAddress(new byte[]{
+        InetAddress addr = Inet6Address.getByAddress(null, new byte[]{
                 0, 0, 0, 0, 0, 0, 0, 0,
                 0, 0, (byte) 0xFF, (byte) 0xFF,
-                127, 0, 0, 1});
+                127, 0, 0, 1}, -1);
         assertTrue(DefaultPushNotificationUrlValidator.isBlockedAddress(addr));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"https://[::127.0.0.1]/", "https://[::7f00:1]/",
+            "https://[64:ff9b::127.0.0.1]/", "https://[64:ff9b::a00:1]/",
+            "https://[64:ff9b::a9fe:a9fe]/", "https://[2002:7f00:1::]/",
+            "https://[::ffff:0:127.0.0.1]/", "https://[::ffff:0.1.2.3]/",
+            "https://[64:ff9b::1:203]/", "https://[2002:0001:0203::1]/"})
+    public void embeddedPrivateAddressesAreBlocked(String url) {
+        assertThrows(IllegalArgumentException.class, () -> createValidator().validate(url));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"https://1.0.0.0/", "https://8.8.8.8/", "https://[2001:4860:4860::8888]/",
+            "https://[64:ff9b::808:808]/", "https://[2002:0808:0808::1]/"})
+    public void publicAddressesAreAllowed(String url) {
+        assertDoesNotThrow(() -> createValidator().validate(url));
+    }
+
+    static Stream<Arguments> nat64Prefixes() {
+        return Stream.of(
+                Arguments.of("2001:db8::/32", "2001:db8:a00:1::", "2001:db8:808:808::"),
+                Arguments.of("2001:db8:1200::/40", "2001:db8:120a:0:1::", "2001:db8:1208:808:8::"),
+                Arguments.of("2001:db8:1234::/48", "2001:db8:1234:a00:0:100::", "2001:db8:1234:808:8:800::"),
+                Arguments.of("2001:db8:1234:5600::/56", "2001:db8:1234:560a:0:1::", "2001:db8:1234:5608:8:808::"),
+                Arguments.of("2001:db8:1234:5678::/64", "2001:db8:1234:5678:a:0:100:0", "2001:db8:1234:5678:8:808:800:0"),
+                Arguments.of("2001:db8:1234:5678::/96", "2001:db8:1234:5678::a00:1", "2001:db8:1234:5678::808:808"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("nat64Prefixes")
+    public void configuredNat64PrefixesBlockPrivateIpv4(String prefix, String blocked, String allowed) {
+        DefaultPushNotificationUrlValidator validator = createValidatorWithConfig("https", "false", null, prefix);
+        assertThrows(IllegalArgumentException.class, () -> validator.validate("https://[" + blocked + "]/"));
+        assertDoesNotThrow(() -> validator.validate("https://[" + allowed + "]/"));
+    }
+
+    @Test
+    public void multipleNat64PrefixesAndDefaultAreChecked() {
+        DefaultPushNotificationUrlValidator validator = createValidatorWithConfig("https", "false", null,
+                "2001:db8:1234::/48, 2001:db8:5678::/48");
+        assertThrows(IllegalArgumentException.class, () -> validator.validate("https://[2001:db8:5678:a00:0:100::]/"));
+        assertThrows(IllegalArgumentException.class, () -> validator.validate("https://[64:ff9b::a00:1]/"));
+        assertDoesNotThrow(() -> validator.validate("https://[2001:db8:9999::a00:1]/"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"example.com/96", "2001:db8::/72", "2001:db8::1/96", "2001:db8::/96,",
+            "2001:db8::100:0:0:0/96"})
+    public void invalidNat64ConfigurationFailsClosed(String prefix) {
+        DefaultPushNotificationUrlValidator validator = createValidatorWithConfig("https", "false", null, prefix);
+        assertThrows(IllegalArgumentException.class, () -> validator.validate("https://[2001:db8::1]/"));
     }
 
     @Test
