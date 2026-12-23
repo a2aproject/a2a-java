@@ -36,6 +36,8 @@ import org.a2aproject.sdk.compat03.spec.DeleteTaskPushNotificationConfigRequest_
 import org.a2aproject.sdk.compat03.spec.DeleteTaskPushNotificationConfigResponse_v0_3;
 import org.a2aproject.sdk.compat03.spec.EventKind_v0_3;
 import org.a2aproject.sdk.compat03.spec.Event_v0_3;
+import org.a2aproject.sdk.compat03.spec.FilePart_v0_3;
+import org.a2aproject.sdk.compat03.spec.FileWithBytes_v0_3;
 import org.a2aproject.sdk.compat03.spec.GetTaskPushNotificationConfigParams_v0_3;
 import org.a2aproject.sdk.compat03.spec.GetTaskPushNotificationConfigRequest_v0_3;
 import org.a2aproject.sdk.compat03.spec.GetTaskPushNotificationConfigResponse_v0_3;
@@ -218,6 +220,29 @@ public class JSONRPCHandler_v0_3_Test extends AbstractA2ARequestHandlerTest_v0_3
         if (result instanceof Message_v0_3) {
             assertEquals(message.messageId(), ((Message_v0_3) result).messageId());
         }
+    }
+
+    @Test
+    public void testOnMessageSendFilePartWithoutMimeType() {
+        JSONRPCHandler_v0_3 handler = new JSONRPCHandler_v0_3(CARD, internalExecutor, convert03To10Handler);
+
+        agentExecutorExecute = (context, emitter) -> emitter.emitEvent(context.getMessage());
+
+        // mimeType and name are optional on a v0.3 file
+        Message_v0_3 message = new Message_v0_3.Builder()
+                .messageId("file-msg")
+                .role(Message_v0_3.Role.USER)
+                .parts(new FilePart_v0_3(new FileWithBytes_v0_3(null, null, "aGVsbG8=")))
+                .build();
+
+        SendMessageRequest_v0_3 request = new SendMessageRequest_v0_3("1", new MessageSendParams_v0_3(message, null, null));
+        SendMessageResponse_v0_3 response = handler.onMessageSend(request, callContext);
+
+        assertNull(response.getError());
+        Message_v0_3 result = assertInstanceOf(Message_v0_3.class, response.getResult());
+        FilePart_v0_3 part = assertInstanceOf(FilePart_v0_3.class, result.parts().get(0));
+        FileWithBytes_v0_3 file = assertInstanceOf(FileWithBytes_v0_3.class, part.file());
+        assertEquals("aGVsbG8=", file.bytes());
     }
 
     @Test
