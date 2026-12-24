@@ -35,6 +35,8 @@ import org.a2aproject.sdk.server.ServerCallContext;
 import org.a2aproject.sdk.server.agentexecution.AgentExecutor;
 import org.a2aproject.sdk.server.agentexecution.RequestContext;
 import org.a2aproject.sdk.server.agentexecution.SimpleRequestContextBuilder;
+import org.a2aproject.sdk.server.auth.TaskAuthorizationDecision;
+import org.a2aproject.sdk.server.auth.TaskAuthorizationDecision.Check;
 import org.a2aproject.sdk.server.auth.TaskAuthorizationProvider;
 import org.a2aproject.sdk.server.auth.TaskOperation;
 import org.a2aproject.sdk.server.config.A2AConfigProvider;
@@ -234,6 +236,9 @@ public class DefaultRequestHandler implements RequestHandler {
     @Nullable Instance<AgentExecutorRouter> agentExecutorRouterInstance;
 
     private @Nullable TaskAuthorizationProvider authorizationProvider;
+
+    @Inject
+    jakarta.enterprise.event.@Nullable Event<TaskAuthorizationDecision> authorizationDecisions;
 
     private @Nullable AgentExecutorRouter agentExecutorRouter;
 
@@ -600,37 +605,42 @@ public class DefaultRequestHandler implements RequestHandler {
     private static final String LIST_TASKS_SCOPE_ID = "";
 
     private void enforceRead(ServerCallContext context, String taskId, TaskOperation operation) throws A2AError {
-        if (authorizationProvider == null) {
-            if (authorizationRequired) {
-                throw new TaskNotFoundError();
-            }
-            return;
-        }
-        if (!authorizationProvider.checkRead(context, taskId, operation)) {
-            throw new TaskNotFoundError();
+        enforceRead(context, taskId, operation, Check.READ);
+    }
+
+    private void enforceRead(ServerCallContext context, String taskId, TaskOperation operation, Check check) throws A2AError {
+        TaskAuthorizationProvider provider = authorizationProvider;
+        if (provider != null || authorizationRequired) {
+            enforceDecision(operation, taskId.isEmpty() ? null : taskId, check,
+                    provider != null && provider.checkRead(context, taskId, operation));
         }
     }
 
     private void enforceWrite(ServerCallContext context, String taskId, TaskOperation operation) throws A2AError {
-        if (authorizationProvider == null) {
-            if (authorizationRequired) {
-                throw new TaskNotFoundError();
-            }
-            return;
-        }
-        if (!authorizationProvider.checkWrite(context, taskId, operation)) {
-            throw new TaskNotFoundError();
+        TaskAuthorizationProvider provider = authorizationProvider;
+        if (provider != null || authorizationRequired) {
+            enforceDecision(operation, taskId, Check.WRITE,
+                    provider != null && provider.checkWrite(context, taskId, operation));
         }
     }
 
     private void enforceCreate(ServerCallContext context, TaskOperation operation) throws A2AError {
-        if (authorizationProvider == null) {
-            if (authorizationRequired) {
-                throw new TaskNotFoundError();
-            }
-            return;
+        TaskAuthorizationProvider provider = authorizationProvider;
+        if (provider != null || authorizationRequired) {
+            enforceDecision(operation, null, Check.CREATE,
+                    provider != null && provider.checkCreate(context, operation));
         }
-        if (!authorizationProvider.checkCreate(context, operation)) {
+    }
+
+    private void enforceDecision(TaskOperation operation, @Nullable String taskId, Check check, boolean allowed) {
+        if (authorizationDecisions != null) {
+            try {
+                authorizationDecisions.fire(new TaskAuthorizationDecision(operation, taskId, check, allowed));
+            } catch (RuntimeException e) {
+                LOGGER.debug("Could not report task authorization decision", e);
+            }
+        }
+        if (!allowed) {
             throw new TaskNotFoundError();
         }
     }
@@ -1744,7 +1754,7 @@ public class DefaultRequestHandler implements RequestHandler {
         if (taskId.isBlank()) {
             throw new InvalidParamsError("taskId is required");
         }
-        enforceRead(context, taskId, operation);
+        enforceRead(context, taskId, operation, Check.PREFLIGHT_READ);
         Task task = taskStore.get(taskId);
         if (task == null) {
             throw new TaskNotFoundError();
