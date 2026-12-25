@@ -5,6 +5,7 @@ import static org.a2aproject.sdk.common.MediaType.APPLICATION_A2A_JSON;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -155,6 +156,23 @@ public class RestHandlerTest extends AbstractA2ARequestHandlerTest {
         Assertions.assertEquals(200, response.getStatusCode());
         Assertions.assertEquals(APPLICATION_A2A_JSON, response.getContentType());
         Assertions.assertTrue(response.getBody().contains(MINIMAL_TASK.id()));
+    }
+
+    @Test
+    public void testListTasksLowercaseStatusUnderTurkishDefaultLocale() {
+        RestHandler handler = new RestHandler(CARD, createCacheMetadata(), requestHandler, internalExecutor);
+        taskStore.save(MINIMAL_TASK, false);
+        Locale defaultLocale = Locale.getDefault();
+        Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+        try {
+            RestHandler.HTTPRestResponse response = handler.listTasks(callContext, "", null, "task_state_submitted",
+                    null, null, null, null, null);
+
+            Assertions.assertEquals(200, response.getStatusCode());
+            Assertions.assertTrue(response.getBody().contains(MINIMAL_TASK.id()));
+        } finally {
+            Locale.setDefault(defaultLocale);
+        }
     }
 
     @Test
