@@ -13,6 +13,7 @@ import java.time.format.DateTimeParseException;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
@@ -560,7 +561,7 @@ public class RestHandler {
         Boolean parsedIncludeArtifacts = null;
         try {
             if (status != null && !status.isEmpty()) {
-                status = status.toUpperCase();
+                status = status.toUpperCase(Locale.ROOT);
             }
             if (pageSize != null && !pageSize.isEmpty()) {
                 parsedPageSize = Integer.valueOf(pageSize);
