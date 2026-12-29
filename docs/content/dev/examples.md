@@ -52,10 +52,7 @@ The Python client is part of the [a2a-samples](https://github.com/a2aproject/a2a
 git clone https://github.com/a2aproject/a2a-samples.git
 cd a2a-samples/samples/python/agents/helloworld
 
-uv venv
-source .venv/bin/activate
-uv pip install -e .
-uv run test_client.py
+uv run --no-project --with-requirements requirements.txt test_client.py
 ```
 
 The client connects to `http://localhost:9999`, fetches the agent card, sends a regular message, then sends the same message as a streaming request.
@@ -70,10 +67,7 @@ This example runs a Java A2A client that talks to a Python server.
 git clone https://github.com/a2aproject/a2a-samples.git
 cd a2a-samples/samples/python/agents/helloworld
 
-uv venv
-source .venv/bin/activate
-uv pip install -e .
-uv run .
+uv run --no-project --with-requirements requirements.txt .
 ```
 
 The server starts on `http://localhost:9999`. You can also use the [Java server example](#hello-world-server) instead.
