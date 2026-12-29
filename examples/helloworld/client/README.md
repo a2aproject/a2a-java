@@ -20,23 +20,18 @@ The Python A2A server is part of the [a2a-samples](https://github.com/google-a2a
    cd a2a-samples/samples/python/agents/helloworld
    ```
 
-2. **Recommended method**: Install dependencies using uv (much faster Python package installer):
+2. **Recommended method**: Install uv (much faster Python package installer):
    ```bash
    # Install uv if you don't have it already
    # On macOS and Linux
    curl -LsSf https://astral.sh/uv/install.sh | sh
    # On Windows
    powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
-
-   # Install the package using uv
-   uv venv
-   source .venv/bin/activate  # On Windows: .venv\Scripts\activate
-   uv pip install -e .
    ```
 
-4. Run the server with uv (recommended):
+4. Run the server with uv (recommended). This also installs the dependencies:
    ```bash
-   uv run .
+   uv run --no-project --with-requirements requirements.txt .
    ```
 
 The server will start running on `http://localhost:9999`.
