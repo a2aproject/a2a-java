@@ -220,6 +220,7 @@ public class KafkaReplicationIntegrationTest {
 
         // Set up resubscription to listen for task updates using streaming client
         CountDownLatch subscribeLatch = new CountDownLatch(1);
+        CountDownLatch firstEventLatch = new CountDownLatch(1);
         AtomicReference<TaskStatusUpdateEvent> receivedCompletedEvent = new AtomicReference<>();
         AtomicBoolean wasUnexpectedEvent = new AtomicBoolean(false);
         AtomicReference<Throwable> errorRef = new AtomicReference<>();
@@ -231,6 +232,7 @@ public class KafkaReplicationIntegrationTest {
             if (!receivedInitialTask.get()) {
                 if (event instanceof TaskEvent) {
                     receivedInitialTask.set(true);
+                    firstEventLatch.countDown();
                     return;
                 } else {
                     throw new AssertionError("First event on subscribe MUST be TaskEvent, but was: " + event.getClass().getSimpleName());
@@ -259,11 +261,18 @@ public class KafkaReplicationIntegrationTest {
             if (!isStreamClosedError(error)) {
                 errorRef.set(error);
             }
+            firstEventLatch.countDown();
             subscribeLatch.countDown();
         };
 
         // Subscribe to the task to listen for updates
         streamingClient.subscribeToTask(new TaskIdParams(taskId), List.of(consumer), errorHandler);
+
+        // Wait until the subscription delivers its first event (the initial task snapshot) before sending
+        // COMPLETED. subscribeToTask returns before the server has handled the request, so without this
+        // wait the COMPLETED event can be processed first and the subscribe then finds a terminal task.
+        assertTrue(firstEventLatch.await(15, TimeUnit.SECONDS),
+                "Should receive initial task snapshot from subscription");
 
         // Now manually send a TaskStatusUpdateEvent to Kafka using reactive messaging
         TaskStatusUpdateEvent statusEvent = TaskStatusUpdateEvent.builder()
